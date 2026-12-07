@@ -1,0 +1,299 @@
+menu "天气/时钟/日程助手 配置"
+
+    menu "Wi-Fi 凭据（首次烧录用，之后以 NVS 为准）"
+
+        config APP_WIFI_SSID
+            string "Wi-Fi SSID"
+            default ""
+            help
+                设备要连接的 2.4GHz 热点名称。
+                注意 ESP32-S3 不支持 5GHz 频段。
+                留空则开机后不联网，界面显示"未连接"。
+
+        config APP_WIFI_PASSWORD
+            string "Wi-Fi 密码"
+            default ""
+            help
+                与上面 SSID 对应的密码。开放网络留空。
+
+    endmenu
+
+    menu "和风天气"
+
+        config APP_QWEATHER_HOST
+            string "API Host"
+            default "devapi.qweather.com"
+            help
+                和风天气控制台「设置 → API Host」里的专属域名，
+                形如 abcdefg.re.qweatherapi.com。**推荐只填域名，不要带 https://**。
+                免费订阅使用 devapi.qweather.com 亦可。
+
+                带不带 scheme 现在都能跑（weather_client.c 会先把 scheme 剥掉），
+                但请按上面那样只写域名：
+                  · 域名          -> https://<域名>/v7/weather/now          正确
+                  · https://域名  -> 先剥掉再拼，结果同上                    正确
+                  · 带 https:// 的旧版会拼成 https://https://... ，
+                    DNS 把 "https" 当成主机名去解析，界面表现就是
+                    **永远停在「等待天气数据」**，而日志里只有一句含义模糊的
+                    请求失败。启动日志 "HTTP 客户端就绪 (host=...)" 会打印
+                    最终使用的主机名，配错时一眼可见。
+
+        config APP_QWEATHER_KEY
+            string "API Key"
+            default ""
+            help
+                控制台「项目管理 → 凭据」里创建的 API KEY。
+                也可以通过请求头 Authorization: Bearer <JWT> 使用 JWT 认证
+                （需要自行在设备上实现 Ed25519 签名，本工程默认走 API KEY）。
+
+        config APP_QWEATHER_LOCATION
+            string "LocationID 或 纬度,经度"
+            default "101010100"
+            help
+                两种写法都支持：
+                  1) 和风城市编号（LocationID）。北京 101010100、上海 101020100、
+                     广州 101280101、深圳 101280601、东莞 101281601。
+                     程序会自动调 GeoAPI 把它换成坐标。
+                  2) 直接给坐标，**格式是「纬度,经度」**，例如 "39.92,116.41"。
+
+                ⚠ 坐标顺序容易填反：本工程的 v1 接口路径是
+                  /weather/v1/current/{latitude}/{longitude}，
+                  纬度在前、经度在后。珠海/东莞一带约为 "23.05,113.75"。
+                  填反了不会报错，只会拿到地球另一处的天气。
+
+        config APP_QWEATHER_CITY_NAME
+            string "界面显示的城市名"
+            default "北京"
+
+        config APP_WEATHER_VERIFY_CERT
+            bool "校验 HTTPS 证书"
+            default y
+            help
+                默认**打开**：用内嵌的和风 CA（components/app_core/include/
+                qweather_ca.h，由 tools/fetch_qweather_ca.py 生成）做完整校验。
+
+                ★ 为什么不用 IDF 自带的证书包：
+                  ESP-IDF 6.1 的 CA bundle（cacrt_all.pem，145 张根）**不含**
+                  Let's Encrypt 新的 "ISRG Root YR"，而和风 2026 年已切到那条链
+                  （叶证书 -> YR2 -> Root YR -> 由 ISRG Root X1 交叉签名）。
+                  只用 crt_bundle 时的症状是 ESP_ERR_NOT_SUPPORTED / 握手中断。
+                  换用内嵌 CA 后正常 —— 这是**真实**的证书链缺失，已修复。
+
+                ⚠ 注意：证书链只是**第二层**问题。第一层是内部 RAM 不足导致
+                  mbedTLS 分配不到 TLS 缓冲（见 sdkconfig.defaults 里
+                  CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC 的说明与 README §15.2）。
+                  只有两层都修好，天气才能用。
+
+        config APP_HTTP_KEEPALIVE
+            bool "启用 HTTP 连接复用（keep-alive）"
+            default n
+            help
+                复用 TLS 连接，省掉后续请求的握手开销（每次约几百毫秒）。
+                和风一次刷新要发 3~4 个请求，理论上收益明显。
+
+                ★ 默认关闭（2026-10 改）。实测开启后有一个很坑的故障：
+                  刷新周期是 30 分钟，连接空闲这么久对端早就关了；下一轮把
+                  请求写进这条死连接，读响应头失败 → ESP_ERR_HTTP_FETCH_HEADER。
+                  更糟的是 IDF 的 esp_http_client 在这个分支**不会关闭连接**
+                  （只有收到 FIN 才关），坏连接被后续请求反复复用，
+                  表现就是"一旦失败就再也连不上，只能重启"。
+                  见 README §15.1.2。
+
+                  打开前请确认：weather_client.c 里失败后已经显式
+                  esp_http_client_close()，否则同样会踩坑。
+
+        config APP_TLS_PROBE
+            bool "TLS 对照诊断（排障用，平时关掉）"
+            default n
+            help
+                打开后，首次天气刷新前会依次连几个已知可用的 HTTPS 站点
+                （百度 / GitHub / 阿里 NTP / 和风自身），并打印每次连接前后的
+                内部堆与最大可分配块。
+
+                这是**定位"所有 HTTPS 都失败"的利器**：跨站点对比能立刻区分
+                "对端/证书问题"和"本地内存问题"（本工程 2026-10 的那次就是
+                靠它才发现真凶是内部 RAM 不足）。
+
+                纯诊断代码（weather_client.c 的 tls_probe_run()），
+                不参与业务逻辑，平时关掉即可。
+
+    endmenu
+
+    menu "电费提醒（MQTT 订阅）"
+
+        config APP_ELEC_ENABLE
+            bool "启用 MQTT 电费订阅"
+            default n
+            help
+                订阅电费推送服务，把账户余额显示在顶栏状态区。
+                配置自定义 MQTT broker 地址与主题 electricity/reminder 后启用。
+                报文格式：
+                  {"type":"electricity_report","timestamp":"...",
+                   "rooms":[{"name":"...","balance":100,"usage":50,
+                             "status":"normal"}],
+                   "lowBalanceAlerts":[]}
+
+                这是**明文 TCP** 的 MQTT（不是 TLS），别在里面传敏感凭据。
+
+        config APP_ELEC_MQTT_HOST
+            string "Broker 地址"
+            depends on APP_ELEC_ENABLE
+            default ""
+            help
+                域名或点分 IP。设备通过 lwIP 的 DNS 解析（需要 Wi-Fi 已连上）。
+
+        config APP_ELEC_MQTT_PORT
+            int "Broker 端口"
+            depends on APP_ELEC_ENABLE
+            range 1 65535
+            default 1883
+
+        config APP_ELEC_MQTT_TOPIC
+            string "订阅主题"
+            depends on APP_ELEC_ENABLE
+            default "electricity/reminder"
+
+        config APP_ELEC_MQTT_USER
+            string "用户名（可空）"
+            depends on APP_ELEC_ENABLE
+            default ""
+            help
+                公共 broker 一般不开鉴权，留空即可。
+                填了就会在 CONNECT 报文里带上 User Name 标志位。
+
+        config APP_ELEC_MQTT_PASSWORD
+            string "密码（可空）"
+            depends on APP_ELEC_ENABLE
+            default ""
+
+        config APP_ELEC_LOW_KWH
+            int "本地低余额提醒阈值（度，0=关闭）"
+            depends on APP_ELEC_ENABLE
+            range 0 100000
+            default 0
+            help
+                报文里的 rooms[].status 才是发送端的判定依据，这里只是
+                给"发送端状态没更新"的情况兜一层：余额低于该值时界面同样
+                反色显示余额。0 表示完全以报文为准。
+
+    endmenu
+
+    menu "课表 / 日程"
+
+        config APP_SCHED_REIMPORT
+            bool "重新导入内置课表（刷一次固件，然后请关掉）"
+            default n
+            help
+                内置课表来自 components/app_core/course_table.c，由
+                    python tools/ics_to_schedule.py <课表.ics>
+                从 .ics 展开生成（RRULE 在电脑上展开成一条条日程）。
+
+                正常情况下课表只在**首次启动**灌一次，之后不再覆盖，
+                这样你手工增删的日程不会被冲掉。
+
+                要换新课表时：
+                  1. 重新生成 course_table.c
+                  2. 打开本项 → 编译烧录一次（清空旧课表并重新导入）
+                  3. **关掉本项**再编一次（否则每次开机都会清空重灌）
+                改完请用 idf.py save-defconfig 更新 sdkconfig.defaults，
+                或手动把 sdkconfig 里的这一项改回 n。
+
+                也可以直接 idf.py erase-flash 全清，但那样 WiFi/天气配置
+                也会一起丢，一般没必要。
+
+    endmenu
+
+    menu "蓝牙"
+
+        config APP_BLE_ENABLE
+            bool "开机启动 BLE 广播"
+            default n
+            help
+                默认关闭（n）——原因见 docs/power_plan.md §9.6：
+
+                ESP-IDF 的蓝牙控制器在 esp_bt_controller_enable() 时会获取一把
+                ESP_PM_CPU_FREQ_MAX 锁（btdm_lp.c 的 btdm_lp_reset(true)），
+                直到 esp_bt_controller_disable() 才释放。也就是说**只要蓝牙开着，
+                CPU 就被钉在 240 MHz**，DFS 完全失效。
+
+                本项目的 BLE 目前只做广播（没有 GATT 服务，手机连上来也没东西可读），
+                所以默认不开；需要时把它打开即可（代价：CPU 不再降频，
+                约 +11 mA，另外多占约 220KB Flash）。
+
+    endmenu
+
+    menu "内置网页（OTA / 日程 / 日志 / 状态）"
+
+        config APP_WEB_ENABLE
+            bool "启用内置网页"
+            default y
+            help
+                在设备上跑一个 HTTP 服务器，浏览器打开 http://<设备IP>/ 就能：
+
+                  · 看当前时钟、日期、Wi-Fi、电量、室内温湿度、天气、电费；
+                  · 看最近 16KB 运行日志（esp_log 输出的旁路）；
+                  · 上传 / 导出日程 JSON（覆盖或追加导入，立即生效并持久化）；
+                  · 上传 build/esp32_rlcd_assistant.bin 做 OTA 升级。
+
+                占用：Flash 约 45KB（含 gzip 后的页面约 12KB），
+                      内部 RAM 约 8KB（httpd 任务栈）+ 几个 socket。
+
+                鉴权：配置写、OTA、重启、日程写、电源/Wi-Fi/UI 排障接口
+                      都需要管理令牌（Authorization: Bearer <token>）。
+                      令牌在首次启动时用 esp_random() 生成并存入默认 NVS，
+                      只会通过**串口**打印一次；网页登录后保存在 sessionStorage。
+                      GET /api/state、/api/logs、日程导出仍为只读公开接口。
+                      页面本身仍是 HTTP（无 TLS），不要直接暴露到公网；
+                      需要公网访问请放在 HTTPS 反向代理后面。
+
+        config APP_WEB_PORT
+            int "监听端口"
+            range 1 65535
+            default 80
+
+        config APP_WEB_LOG_BYTES
+            int "日志环形缓冲（字节）"
+            range 4096 65536
+            default 16384
+            help
+                esp_log 的旁路缓冲，从 PSRAM 分配（没有 PSRAM 时退回内部 RAM）。
+                网页的 /api/logs 只能看到这么多历史，越小越容易把开机日志挤掉。
+
+    endmenu
+
+    menu "刷新策略"
+
+        config APP_WEATHER_INTERVAL_MIN
+            int "天气刷新周期（分钟）"
+            range 5 360
+            default 30
+            help
+                和风免费订阅有每日调用次数限制（1000 次/天）。
+                30 分钟一次 = 48 次/天，安全。
+
+        config APP_SENSOR_INTERVAL_SEC
+            int "室内温湿度采样周期（秒）"
+            range 2 300
+            default 10
+            help
+                SHTC3 会自发热，采样过密会让读数偏高。
+
+        config APP_BATTERY_INTERVAL_SEC
+            int "电池采样周期（秒）"
+            range 5 600
+            default 30
+
+    endmenu
+
+    menu "时区与校时"
+
+        config APP_TIMEZONE_STRING
+            string "时区（POSIX TZ）"
+            default "CST-8"
+            help
+                中国标准时间用 CST-8。
+                美西太平洋时间用 PST8PDT，欧洲用 CET-1CEST。
+
+    endmenu
+
+endmenu

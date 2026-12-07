@@ -1,0 +1,53 @@
+# Partition table for ESP32-S3-WROOM-1-N16R8 (16 MB flash)
+#
+# NOTE 1: keep this file pure ASCII.
+#   Some host tools read partitions.csv with the system default encoding
+#   (cp936/GBK on Chinese Windows). Any UTF-8 non-ASCII byte in a comment can
+#   make parsing fail with:
+#       UnicodeDecodeError: 'gbk' codec can't decode byte 0x.. in position ..
+#   Detailed reasoning lives in README.md section 9.
+#
+# NOTE 2: app partitions must start on a 0x10000 (64 KB) boundary.
+#   gen_esp32part.py rejects e.g. offset 0x22000 with
+#       "Partition ota_0 invalid: Offset 0x22000 is not aligned to 0x10000"
+#   which is why ota_0 starts at 0x40000 rather than immediately after coredump.
+#
+# Layout rationale:
+#   nvs        24 KB  -- IDF default NVS (WiFi credentials / weather config /
+#                        PHY calibration). Keep this offset and size unchanged;
+#                        see the sched note below.
+#   coredump   64 KB  -- ESP-IDF writes a core dump here on panic so the crash
+#                        can be decoded afterwards with espcoredump.py instead
+#                        of relying on a truncated backtrace.
+#   sched      32 KB  -- LEGACY NVS partition for the schedule table. Its
+#                        offset and size are frozen: boards already in the
+#                        field hold 194 events here. Firmware never erases it;
+#                        on first boot the events are copied into sched2.
+#   sched2      2 MB  -- new NVS partition for the schedule table, appended
+#                        after ota_1. 32 KB was enough for a 17 KB semester
+#                        blob but left almost no room for wear levelling or
+#                        future imports, so the schedule moved to 2 MB.
+#
+#   Why a separate sched partition instead of enlarging nvs:
+#     A full semester schedule is about 17 KB, while the default nvs partition
+#     is only 24 KB and already holds WiFi/PHY/weather data. Enlarging nvs
+#     required moving otadata / phy_init / coredump offsets, and that broke
+#     HTTPS certificate verification:
+#         esp-x509-crt-bundle: PSA signature verification failed (-141)
+#     Moving existing partitions affects PHY calibration and other lookups
+#     keyed by partition offset. The safe rule is: append new partitions,
+#     never move existing ones.
+#
+#   app        4 MB x2 (OTA slots) -- LVGL plus the CJK bitmap fonts are large,
+#                        and two slots are required for rollback/OTA.
+#
+# Name,     Type, SubType,  Offset,   Size,     Flags
+nvs,        data, nvs,      0x9000,   0x6000,
+otadata,    data, ota,      0xf000,   0x2000,
+phy_init,   data, phy,      0x11000,  0x1000,
+coredump,   data, coredump, 0x12000,  0x10000,
+sched,      data, nvs,      0x22000,  0x8000,
+ota_0,      app,  ota_0,    0x40000,  0x400000,
+ota_1,      app,  ota_1,    0x440000, 0x400000,
+sched2,     data, nvs,      0x840000, 0x200000,
+model,      data, spiffs,   0xA40000, 0x580000,

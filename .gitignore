@@ -1,0 +1,32 @@
+# ESP-IDF build & local config
+firmware/build/
+firmware/managed_components/
+firmware/dependencies.lock
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/trace/
+firmware/tools/_tmp_*.py
+firmware/docs/boot_log.txt
+firmware/docs/report_sd_*.md
+
+# .NET / WPF Manager build & local environments
+manager/bin/
+manager/obj/
+manager/**/bin/
+manager/**/obj/
+manager/.vs/
+manager/.venv-whisper/
+manager/TestResults/
+
+# IDE & OS
+.vscode/
+.idea/
+.codeartsdoer/
+.clangd
+*.code-workspace
+*.user
+*.suo
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

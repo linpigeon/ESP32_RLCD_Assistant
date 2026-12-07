@@ -1,0 +1,1145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RLCD 助手 · 控制台</title>
+<style>
+  :root { --ink:#111; --paper:#f4f3ee; --line:#c9c6bb; --dim:#6b6862; --warn:#a11; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--paper); color:var(--ink);
+         font:14px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif; }
+  header { display:flex; align-items:baseline; gap:14px; flex-wrap:wrap;
+           padding:18px 20px 10px; border-bottom:2px solid var(--ink); }
+  #clock { font:700 44px/1 ui-monospace,Consolas,monospace; letter-spacing:1px; }
+  #date  { color:var(--dim); }
+  .pill  { margin-left:auto; border:1px solid var(--ink); border-radius:999px;
+           padding:2px 10px; font-size:12px; }
+  .pill.off { background:var(--ink); color:var(--paper); }
+  main { padding:16px 20px 40px; max-width:1480px; }
+  /* 两栏布局：左栏是"看状态/改配置"，右栏是"看日志/传东西"。
+     窄屏（手机竖屏）自动退回单栏，不会挤成一条。 */
+  .cols { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+          gap:0 26px; align-items:start; }
+  .col { min-width:0; }
+  /* 右栏第一块是 section（默认有 26px 上边距），会让两栏顶部错开，这里抹平 */
+  .col > :first-child { margin-top:0; }
+  @media (max-width:960px) { .cols { grid-template-columns:minmax(0,1fr); } }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+  /* 六张状态卡在两栏布局里排成 3x2 比 4+2 整齐；窄屏自动回两列 */
+  .cards { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  @media (max-width:960px) { .cards { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+  .card { border:1px solid var(--line); background:#fff; padding:10px 12px; }
+  .card h3 { margin:0 0 6px; font-size:12px; font-weight:600; color:var(--dim);
+             letter-spacing:.08em; }
+  .big { font:600 20px/1.2 ui-monospace,Consolas,monospace; }
+  .sub { font-size:12px; color:var(--dim); }
+  .err { color:var(--warn); }
+  section { margin-top:26px; }
+  section > h2 { font-size:13px; letter-spacing:.1em; color:var(--dim);
+                 border-bottom:1px solid var(--line); padding-bottom:6px; }
+  pre#log { background:#111; color:#d8d5cc; padding:10px; height:240px; overflow:auto;
+            font:12px/1.45 ui-monospace,Consolas,monospace; white-space:pre-wrap;
+            word-break:break-all; }
+  pre#sd-log { background:#111; color:#d8d5cc; padding:10px; height:200px; overflow:auto;
+               font:12px/1.45 ui-monospace,Consolas,monospace; white-space:pre-wrap;
+               word-break:break-all; margin:8px 0 0; }
+  table.tm button { padding:2px 9px; font-size:12px; }
+  textarea { width:100%; height:110px; font:12px/1.45 ui-monospace,Consolas,monospace;
+             border:1px solid var(--line); padding:8px; background:#fff; }
+  input[type=text], input[type=number], input[type=password] {
+      width:100%; border:1px solid var(--line); background:#fff;
+      padding:5px 7px; font:13px/1.3 ui-monospace,Consolas,monospace; }
+  #admin-token { max-width:340px; }
+  .authbar { border:1px solid var(--line); background:#fff; padding:8px 12px;
+             margin-bottom:16px; }
+  label.f { display:block; font-size:12px; color:var(--dim); margin:8px 0 2px; }
+  button { border:1px solid var(--ink); background:#fff; color:var(--ink);
+           padding:6px 14px; cursor:pointer; font-size:13px; }
+  button:hover { background:var(--ink); color:var(--paper); }
+  button:disabled { opacity:.45; cursor:default; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:8px; }
+  .bar { flex:1; min-width:160px; height:8px; border:1px solid var(--line); background:#fff; }
+  .bar > i { display:block; height:100%; width:0; background:var(--ink); transition:width .2s; }
+  .msg { font-size:12px; color:var(--dim); white-space:pre-wrap; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%;
+         border:1px solid var(--ink); margin-right:6px; vertical-align:middle; }
+  .dot.ok { background:var(--ink); }
+  .svc { border:1px solid var(--line); background:#fff; padding:9px 11px; }
+  .svc .name { font-size:12px; color:var(--dim); letter-spacing:.06em; }
+  .svc .val { font:600 15px/1.4 ui-monospace,Consolas,monospace; }
+  .cfg { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:0 14px; }
+  .cfg fieldset { border:1px solid var(--line); background:#fff; padding:4px 12px 12px; margin:0; }
+  .cfg legend { font-size:12px; color:var(--dim); padding:0 6px; }
+  /* 功耗估算：每行「名称 | 条 | mA」，条长按最大项归一 */
+  .pwr { display:grid; gap:7px; margin-top:12px; }
+  .pwr-row { display:grid; grid-template-columns:150px minmax(0,1fr) 66px;
+             gap:10px; align-items:center; font-size:12px; }
+  .pwr-row .b { height:10px; border:1px solid var(--line); background:#fff; }
+  .pwr-row .b > i { display:block; height:100%; background:var(--ink); transition:width .25s; }
+  .pwr-row .v { text-align:right; font:600 12px/1 ui-monospace,Consolas,monospace; }
+  .pwr-row.off { opacity:.4; }
+  .pwr-total { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
+
+  /* ---- 任务管理器：二级菜单 + 三块面板 ---- */
+  .tabs { display:flex; gap:0; border-bottom:1px solid var(--line); margin:6px 0 12px; }
+  .tab { background:#fff; border:1px solid var(--line); border-bottom:0;
+         padding:6px 16px; font-size:13px; cursor:pointer; color:var(--dim); }
+  .tab + .tab { border-left:0; }
+  .tab.on { background:var(--ink); color:var(--paper); border-color:var(--ink); }
+  .tm-kpi { display:grid; grid-template-columns:repeat(auto-fit,minmax(96px,1fr));
+            gap:8px; margin-bottom:12px; }
+  .tm-kpi > div { border:1px solid var(--line); background:#fff; padding:8px 10px; }
+  .tm-kpi .k { font-size:11px; color:var(--dim); letter-spacing:.06em; }
+  .tm-kpi .v { font:600 17px/1.3 ui-monospace,Consolas,monospace; }
+  .spark { border:1px solid var(--line); background:#fff; height:64px; margin-bottom:12px; }
+  .cpu-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-bottom:12px; }
+  .cpu-box { border:1px solid var(--line); background:#fff; padding:6px 8px; }
+  .cpu-box .k { font-size:11px; color:var(--dim); letter-spacing:.05em;
+                display:flex; align-items:baseline; gap:6px; flex-wrap:wrap; }
+  .cpu-box .v { font:600 16px/1.2 ui-monospace,Consolas,monospace; color:var(--ink); }
+  .cpu-box .k2 { font-size:11px; color:var(--ink); margin-top:2px;
+                 font-family:ui-monospace,Consolas,monospace; }
+  .cpu-box .spark { height:42px; margin:4px 0 0; }
+  .spark svg { display:block; width:100%; height:100%; }
+  table.tm { width:100%; border-collapse:collapse; font-size:12px; }
+  table.tm th { text-align:left; font-weight:600; color:var(--dim); padding:4px 6px;
+                border-bottom:1px solid var(--line); font-size:11px; letter-spacing:.06em; }
+  table.tm td { padding:4px 6px; border-bottom:1px solid #eceae2; }
+  table.tm td.num { text-align:right; font:600 12px/1.3 ui-monospace,Consolas,monospace; }
+  table.tm .sb { height:8px; border:1px solid var(--line); background:#fff; min-width:70px; }
+  table.tm .sb > i { display:block; height:100%; background:var(--ink); }
+</style>
+</head>
+<body>
+<header>
+  <div id="clock">--:--:--</div>
+  <div id="date">加载中…</div>
+  <div class="pill off" id="link">离线</div>
+</header>
+
+<main>
+  <div class="authbar">
+    <div class="row" style="margin:0">
+      <span class="sub">管理令牌</span>
+      <input type="password" id="admin-token" autocomplete="off"
+             placeholder="串口首次启动时打印的 64 位令牌">
+      <button id="btn-login">登录</button>
+      <button id="btn-logout">退出</button>
+      <span class="msg" id="authmsg">配置、OTA、日程写入和排障接口需要令牌</span>
+    </div>
+  </div>
+
+  <div class="cols">
+    <div class="col">
+
+  <div class="grid cards">
+    <div class="card"><h3>WI-FI</h3><div class="big" id="wifi-ip">--</div><div class="sub" id="wifi-sub">--</div></div>
+    <div class="card"><h3>电量</h3><div class="big" id="pow">--</div><div class="sub" id="pow-sub">--</div></div>
+    <div class="card"><h3>室内</h3><div class="big" id="indoor">--</div><div class="sub" id="indoor-sub">--</div></div>
+    <div class="card"><h3>天气</h3><div class="big" id="wx">--</div><div class="sub" id="wx-sub">--</div></div>
+    <div class="card"><h3>电费余额</h3><div class="big" id="elec">--</div><div class="sub" id="elec-sub">--</div></div>
+    <div class="card"><h3>日程</h3><div class="big" id="sched">--</div><div class="sub" id="sched-sub">--</div></div>
+  </div>
+
+  <section>
+    <h2>任务管理器 <span class="sub" id="tm-note"></span>
+      <span class="sub">· 双核共享同一 CPU 时钟</span></h2>
+    <div class="card">
+      <div class="tabs">
+        <button class="tab on" data-tab="cpu">CPU</button>
+        <button class="tab" data-tab="mem">内存</button>
+        <button class="tab" data-tab="pwr">省电</button>
+      </div>
+
+      <!-- CPU -->
+      <div class="tm-panel" data-panel="cpu">
+        <div class="cpu-grid">
+          <div class="cpu-box">
+            <div class="k">核心 0 <span class="v" id="cpu-c0">--</span></div>
+            <div class="k2"><span id="mhz-c0">--</span></div>
+            <div class="spark" id="spark-c0"></div>
+          </div>
+          <div class="cpu-box">
+            <div class="k">核心 1 <span class="v" id="cpu-c1">--</span></div>
+            <div class="k2"><span id="mhz-c1">--</span></div>
+            <div class="spark" id="spark-c1"></div>
+          </div>
+          <div class="cpu-box">
+            <div class="k">总体 <span class="v" id="cpu-all">--</span></div>
+            <div class="k2"><span id="cpu-mhz">--</span></div>
+            <div class="spark" id="spark-all"></div>
+          </div>
+        </div>
+        <div class="row" style="margin:10px 0 12px">
+          <span class="sub">DFS 实验：</span>
+          <button id="btn-busy" style="padding:3px 10px">占用核 1 十秒</button>
+          <button id="btn-lock" style="padding:3px 10px">只拉高主频十秒</button>
+          <span class="sub" id="pmtest-msg"></span>
+        </div>
+        <table class="tm">
+          <thead><tr><th>任务</th><th>CPU</th><th>栈使用</th><th></th></tr></thead>
+          <tbody id="cpu-tasks"></tbody>
+        </table>
+      </div>
+
+      <!-- 内存 -->
+      <div class="tm-panel" data-panel="mem" hidden>
+        <div class="tm-kpi">
+          <div><div class="k">内部 RAM 空闲</div><div class="v" id="mem-int">--</div></div>
+          <div><div class="k">历史最低</div><div class="v" id="mem-min">--</div></div>
+          <div><div class="k">最大连续块</div><div class="v" id="mem-big">--</div></div>
+          <div><div class="k">PSRAM 空闲</div><div class="v" id="mem-ps">--</div></div>
+        </div>
+        <div class="spark" id="mem-spark"></div>
+        <table class="tm">
+          <thead><tr><th>任务</th><th>栈使用</th><th>余量</th><th></th></tr></thead>
+          <tbody id="mem-tasks"></tbody>
+        </table>
+      </div>
+
+      <!-- 手动省电 -->
+      <div class="tm-panel" data-panel="pwr" hidden>
+        <h3>手动省电模式</h3>
+        <div class="big" id="pwr-mode">--</div>
+        <div class="sub" id="pwr-src" style="margin-top:8px">--</div>
+        <div class="row" style="margin:10px 0 2px">
+          <button id="btn-src-auto" style="padding:3px 10px">恢复正常模式</button>
+          <button id="btn-src-usb" style="padding:3px 10px">开启省电</button>
+          <button id="btn-src-bat" style="padding:3px 10px">切换状态</button>
+        </div>
+        <div class="sub" id="pwr-hint" style="margin-top:6px">CPU 始终固定 240 MHz，不根据 USB 插拔自动切换。</div>
+        <div class="row" style="margin-top:8px">
+          <span class="sub">排障：LVGL 渲染时持 CPU 最高频锁</span>
+          <button id="btn-pmlock" style="padding:3px 10px">--</button>
+          <span class="sub" id="pmlock-msg"></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>服务连通性</h2>
+    <div class="grid">
+      <div class="svc" id="svc-weather"><div class="name">天气 API</div><div class="val">--</div><div class="sub">--</div></div>
+      <div class="svc" id="svc-mqtt"><div class="name">MQTT（电费）</div><div class="val">--</div><div class="sub">--</div></div>
+      <div class="svc" id="svc-ntp"><div class="name">NTP（校时）</div><div class="val">--</div><div class="sub">--</div></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>服务地址</h2>
+    <div class="cfg">
+      <fieldset><legend>天气 API</legend>
+        <label class="f">Host（只填域名，可选 https:// 前缀）</label><input type="text" id="c-wx-host" placeholder="xxxxx.re.qweatherapi.com">
+        <label class="f">API Key（留空保持不变）</label><input type="password" id="c-wx-key" autocomplete="new-password">
+        <label class="sub"><input type="checkbox" id="c-wx-key-clear"> 清除已保存的 Key</label>
+        <label class="f">位置（LocationID 或 "纬度,经度"）</label><input type="text" id="c-wx-loc">
+        <label class="f">显示城市名</label><input type="text" id="c-wx-city">
+        <label class="f">刷新周期（分钟，5~360）</label><input type="number" id="c-wx-iv" min="5" max="360">
+        <div class="row" style="margin-top:8px">
+          <button id="btn-wx-alert" type="button">模拟天气预警</button>
+          <button id="btn-wx-alert-clr" type="button">清除预警</button>
+          <span class="sub" id="wx-alert-msg"></span>
+        </div>
+      </fieldset>
+      <fieldset><legend>MQTT（电费）</legend>
+        <label class="f">Host</label><input type="text" id="c-mq-host">
+        <label class="f">端口</label><input type="number" id="c-mq-port" min="1" max="65535">
+        <label class="f">定时报告订阅主题</label><input type="text" id="c-mq-topic">
+        <label class="f">查询指令发布主题</label><input type="text" id="c-mq-command-topic">
+        <label class="f">查询响应订阅主题</label><input type="text" id="c-mq-response-topic">
+        <label class="f">主动查询周期（分钟，1~1440）</label><input type="number" id="c-mq-query-iv" min="1" max="1440">
+        <label class="f">用户名（可空）</label><input type="text" id="c-mq-user">
+        <label class="f">密码（留空保持不变）</label><input type="password" id="c-mq-pass" autocomplete="new-password">
+        <label class="sub"><input type="checkbox" id="c-mq-pass-clear"> 清除已保存的密码</label>
+      </fieldset>
+      <fieldset><legend>NTP</legend>
+        <label class="f">服务器 1</label><input type="text" id="c-ntp1">
+        <label class="f">服务器 2</label><input type="text" id="c-ntp2">
+        <label class="f">服务器 3</label><input type="text" id="c-ntp3">
+        <div class="sub" style="margin-top:10px">改完点「保存」会立刻重连，不用重启。</div>
+      </fieldset>
+      <fieldset><legend>本机额度查询</legend>
+        <label class="f">Kimi 接口</label><input type="text" id="c-q-kimi-host">
+        <label class="f">Kimi API Key（留空保持不变）</label><input type="password" id="c-q-kimi-key" autocomplete="new-password">
+        <label class="sub"><input type="checkbox" id="c-q-kimi-clear"> 清除 Kimi Key</label>
+        <label class="f">DeepSeek 接口</label><input type="text" id="c-q-ds-host">
+        <label class="f">DeepSeek API Key（留空保持不变）</label><input type="password" id="c-q-ds-key" autocomplete="new-password">
+        <label class="sub"><input type="checkbox" id="c-q-ds-clear"> 清除 DeepSeek Key</label>
+        <label class="f">查询周期（分钟，1~1440）</label><input type="number" id="c-q-iv" min="1" max="1440">
+        <div class="row" style="margin-top:8px">
+          <button id="btn-quota-refresh">立即查询一次</button><span class="msg" id="quotamsg"></span>
+        </div>
+        <div class="sub">密钥仅写入 /sdcard/secure，不会通过接口回显。</div>
+      </fieldset>
+    </div>
+    <div class="row">
+      <button id="btn-save-cfg">保存并应用</button>
+      <button id="btn-reload-cfg">重新读取</button>
+      <span class="msg" id="cfgmsg"></span>
+    </div>
+  </section>
+
+    </div><!-- /col 左 -->
+
+    <div class="col">
+
+  <section>
+    <h2>运行日志（最近 16 KB）</h2>
+    <pre id="log">等待日志…</pre>
+    <div class="row">
+      <label><input type="checkbox" id="autolog" checked> 自动刷新</label>
+      <button id="clearlog">清屏</button>
+      <span class="msg" id="logmsg"></span>
+    </div>
+  </section>
+
+  <section>
+    <h2>日程上传 / 同步</h2>
+    <textarea id="schedjson" placeholder='{"mode":"replace","items":[{"date":"2026-10-19","start":"08:00","end":"09:40","title":"课程名","location":"教学楼B107"}]}'></textarea>
+    <div class="row">
+      <input type="file" id="schedfile" accept=".json,application/json">
+      <button id="btn-replace">覆盖导入</button>
+      <button id="btn-append">追加导入</button>
+      <button id="btn-export">导出当前日程</button>
+      <span class="msg" id="schedmsg"></span>
+    </div>
+    <div class="row">
+      <input type="file" id="icsfile" accept=".ics,text/calendar">
+      <button id="btn-ics">保存 ICS 到 SD 卡</button>
+      <span class="msg" id="icsmsg">只保存原始文件；要它变成日程请用下面的导入按钮</span>
+    </div>
+    <div class="row">
+      <button id="btn-ics-import">解析 ICS 并导入日程</button>
+      <span class="msg" id="icsimportmsg"></span>
+    </div>
+  </section>
+
+  <section>
+    <h2>SD 卡 / 文件</h2>
+    <div class="row" style="margin-top:0">
+      <span class="sub">状态</span>
+      <span class="msg" id="sd-status">需要先登录管理令牌</span>
+      <button id="btn-sd-refresh" style="padding:3px 10px">刷新</button>
+      <button id="btn-sd-log" style="padding:3px 10px">查看 SD 日志</button>
+    </div>
+    <div class="row">
+      <input type="file" id="datafile">
+      <button id="btn-data">上传到 /sdcard/data</button>
+      <span class="msg" id="datamsg"></span>
+    </div>
+    <table class="tm" style="margin-top:8px">
+      <thead><tr><th>文件</th><th>大小</th><th></th><th></th></tr></thead>
+      <tbody id="sd-files"><tr><td colspan="4" class="sub">登录后自动加载…</td></tr></tbody>
+    </table>
+    <div class="sub" id="sd-note" style="margin-top:6px"></div>
+    <pre id="sd-log" hidden>点击「查看 SD 日志」读取 /sdcard/log/app.log 尾部…</pre>
+  </section>
+
+  <section>
+    <h2>固件升级（OTA）</h2>
+    <div class="row">
+      <input type="file" id="otafile" accept=".bin,application/octet-stream">
+      <button id="btn-ota">上传并升级</button>
+      <button id="btn-reboot">重启设备</button>
+    </div>
+    <div class="row">
+      <div class="bar"><i id="otabar"></i></div>
+      <span class="msg" id="otamsg">等待选择 .bin 文件</span>
+    </div>
+    <p class="sub">上传的是 <code>build/esp32_rlcd_assistant.bin</code>；有 SD 卡时先保存到 <code>/sdcard/ota/firmware.bin</code>，再写入备用分区，校验通过后自动重启。OTA 成功后删除该暂存文件；无卡时仍直接写 Flash。</p>
+  </section>
+    </div><!-- /col 右 -->
+  </div><!-- /cols -->
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const fmt = (v, d=1) => (v === null || v === undefined || isNaN(v)) ? '--' : Number(v).toFixed(d);
+const txt = (v, fb='--') => (v === null || v === undefined || v === '') ? fb : v;
+
+/* ================= 管理令牌 =================
+   令牌只放 sessionStorage（关掉标签页即失效），不写 localStorage。
+   设备首次启动时通过串口打印一次；网页永远不会从 /api/state 或 HTML 拿到它。 */
+const TOKEN_KEY = 'rlcd_admin_token';
+let AUTH_TOKEN = '';
+try { AUTH_TOKEN = sessionStorage.getItem(TOKEN_KEY) || ''; } catch (e) {}
+
+function authMsg(s) { $('#authmsg').textContent = s; }
+function authHeader() { return AUTH_TOKEN ? {'Authorization': 'Bearer ' + AUTH_TOKEN} : {}; }
+
+function requireAuth() {
+  if (!AUTH_TOKEN) {
+    authMsg('请先在上方输入管理令牌（设备串口首次启动时打印一次）');
+    $('#admin-token').focus();
+    return false;
+  }
+  return true;
+}
+
+/* 统一 fetch：自动带 Bearer；401/403 只更新提示，不弹窗、不循环。 */
+async function apiFetch(url, opts = {}) {
+  const o = Object.assign({}, opts);
+  o.headers = Object.assign({}, opts.headers || {}, authHeader());
+  const r = await fetch(url, o);
+  if (r.status === 401) {
+    authMsg('令牌无效或未登录：请重新输入设备串口打印的管理令牌');
+  } else if (r.status === 403) {
+    authMsg('请求被拒绝（跨站来源或权限不足）');
+  }
+  return r;
+}
+
+async function doLogin() {
+  const t = $('#admin-token').value.trim();
+  if (!t) { authMsg('请输入管理令牌'); return; }
+  AUTH_TOKEN = t;
+  try {
+    const r = await fetch('/api/config', {headers: authHeader(), cache: 'no-store'});
+    if (r.ok) {
+      try { sessionStorage.setItem(TOKEN_KEY, t); } catch (e) {}
+      authMsg('已登录（仅本标签页有效）');
+      $('#admin-token').value = '';
+      loadConfig();
+      refreshSd();
+      return;
+    }
+    authMsg(r.status === 401 ? '令牌无效，请核对串口打印的 64 位令牌' : ('登录失败：HTTP ' + r.status));
+  } catch (e) {
+    authMsg('登录失败：' + e);
+  }
+  AUTH_TOKEN = '';
+  try { sessionStorage.removeItem(TOKEN_KEY); } catch (e) {}
+}
+
+function doLogout() {
+  AUTH_TOKEN = '';
+  try { sessionStorage.removeItem(TOKEN_KEY); } catch (e) {}
+  authMsg('已退出管理登录');
+}
+
+$('#btn-login').onclick = doLogin;
+$('#btn-logout').onclick = doLogout;
+
+/* 相对时间：12 秒前 / 3 分钟前 */
+function ago(s) {
+  if (s === null || s === undefined || s < 0) return '从未成功';
+  if (s < 60) return s + ' 秒前';
+  if (s < 3600) return Math.floor(s / 60) + ' 分钟前';
+  return Math.floor(s / 3600) + ' 小时前';
+}
+
+function renderSvc(id, name, s) {
+  const el = $('#' + id);
+  const head = document.createElement('div');
+  head.className = 'name';
+  head.textContent = name;
+  const val = document.createElement('div');
+  val.className = 'val';
+  const sub = document.createElement('div');
+  sub.className = 'sub';
+  if (!s) {
+    val.textContent = '--';
+    sub.textContent = '--';
+    el.replaceChildren(head, val, sub);
+    return;
+  }
+  const ok = !!s.ok;
+  const dot = document.createElement('span');
+  dot.className = ok ? 'dot ok' : 'dot';
+  val.append(dot, ok ? ('通 · ' + s.latency_ms + ' ms') : '不通');
+  if (ok) {
+    sub.textContent = '上次成功 ' + ago(s.age_s);
+  } else {
+    sub.className = 'sub err';
+    sub.textContent = txt(s.reason, s.attempted ? '失败（原因未记录）' : '尚未尝试');
+  }
+  el.replaceChildren(head, val, sub);
+}
+
+/* ================= 任务管理器 ================= */
+let TM_TAB = 'cpu';
+
+/* 迷你曲线：数组 → 内联 SVG 折线（省掉 canvas，60 点足够） */
+function spark(arr, max, color) {
+  const a = arr || [];
+  if (!a.length) return '';
+  const w = 100, h = 100;                     /* viewBox，靠 CSS 拉伸 */
+  const n = a.length;
+  const x = i => (n === 1 ? 0 : (i / (n - 1)) * w);
+  const y = v => h - Math.min(1, (v || 0) / (max || 1)) * h;
+  let pts = '';
+  for (let i = 0; i < n; i++) pts += x(i).toFixed(1) + ',' + y(a[i]).toFixed(1) + ' ';
+  return '<svg viewBox="0 0 100 100" preserveAspectRatio="none">' +
+         '<polyline points="' + pts + '" fill="none" stroke="' + color +
+         '" stroke-width="1.2" vector-effect="non-scaling-stroke"/></svg>';
+}
+
+function makeBarCell(pct) {
+  const td = document.createElement('td');
+  const sb = document.createElement('div');
+  sb.className = 'sb';
+  const fill = document.createElement('i');
+  fill.style.width = Math.max(0, Math.min(100, pct || 0)).toFixed(0) + '%';
+  sb.appendChild(fill);
+  td.appendChild(sb);
+  return td;
+}
+
+function makeEmptyTaskRow() {
+  const tr = document.createElement('tr');
+  const td = document.createElement('td');
+  td.colSpan = 4;
+  td.className = 'sub';
+  td.textContent = '采样中…';
+  tr.appendChild(td);
+  return tr;
+}
+
+function renderTM(s) {
+  const tm = s.tm || {}, p = s.pwr || {};
+  $('#tm-note').textContent = '（1 秒采样 · 最近 60 秒曲线）';
+
+  /* ---- CPU ---- */
+  const cores = tm.cores || [];
+  const c0 = cores[0] ? cores[0].pct : 0, c1 = cores[1] ? cores[1].pct : 0;
+  const hist = tm.hist || {};
+  $('#cpu-c0').textContent = (c0|0) + ' %';
+  $('#cpu-c1').textContent = (c1|0) + ' %';
+  $('#cpu-all').textContent = (((c0 + c1) / 2)|0) + ' %';
+  /* ESP32-S3 两个核共享同一个 CPU 时钟，所以每核显示的"当前主频"是同一个值；
+     mhz_cur 是最近 1 秒的时间加权平均（瞬时值永远被中断拉回最高档，不可信）。 */
+  const cur = (p.mhz_cur && p.mhz_cur > 0) ? p.mhz_cur : p.mhz;
+  $('#mhz-c0').textContent = (cur|0) + ' MHz';
+  $('#mhz-c1').textContent = (cur|0) + ' MHz';
+  $('#cpu-mhz').textContent = '平均 ' + (p.mhz|0) + ' MHz';
+  $('#spark-c0').innerHTML = spark(hist.c0, 100, '#111');
+  $('#spark-c1').innerHTML = spark(hist.c1, 100, '#111');
+  $('#spark-all').innerHTML = spark(hist.cpu, 100, '#111');
+
+  const tasks = tm.tasks || [];
+  const cpuBody = $('#cpu-tasks');
+  if (!tasks.length) {
+    cpuBody.replaceChildren(makeEmptyTaskRow());
+  } else {
+    cpuBody.replaceChildren(...tasks.map(t => {
+      const tr = document.createElement('tr');
+      const tdName = document.createElement('td');
+      tdName.textContent = txt(t.n);
+      const tdPct = document.createElement('td');
+      tdPct.className = 'num';
+      tdPct.textContent = (t.p || 0).toFixed(1) + ' %';
+      const tdStk = document.createElement('td');
+      tdStk.className = 'num';
+      if (!t.st) {
+        tdStk.textContent = (t.sf || 0) + ' B 余';
+        tr.append(tdName, tdPct, tdStk);
+      } else {
+        const used = Math.max(0, t.st - (t.sf || 0));
+        const pct = Math.min(100, used / t.st * 100);
+        tdStk.textContent = (used / 1024).toFixed(1) + ' / ' + (t.st / 1024).toFixed(0) + ' KB';
+        tr.append(tdName, tdPct, tdStk, makeBarCell(pct));
+      }
+      return tr;
+    }));
+  }
+
+  /* ---- 内存 ---- */
+  const m = tm.mem || {};
+  $('#mem-int').textContent = (m.int_free_kb|0) + ' KB';
+  $('#mem-min').textContent = (m.int_min_kb|0) + ' KB';
+  $('#mem-big').textContent = (m.int_big_kb|0) + ' KB';
+  $('#mem-ps').textContent = ((m.psram_free_kb|0) / 1024).toFixed(1) + ' MB';
+  $('#mem-spark').innerHTML = spark((tm.hist || {}).mem, Math.max(1, m.int_total_kb || 320), '#111');
+  const memBody = $('#mem-tasks');
+  if (!tasks.length) {
+    memBody.replaceChildren(makeEmptyTaskRow());
+  } else {
+    memBody.replaceChildren(...tasks.slice().sort((a, b) => (b.st - b.sf) - (a.st - a.sf)).map(t => {
+      const used = Math.max(0, (t.st || 0) - (t.sf || 0));
+      const pct = t.st ? Math.min(100, used / t.st * 100) : 0;
+      const tr = document.createElement('tr');
+      const tdName = document.createElement('td');
+      tdName.textContent = txt(t.n);
+      const tdUsed = document.createElement('td');
+      tdUsed.className = 'num';
+      tdUsed.textContent = t.st ? ((used / 1024).toFixed(1) + ' / ' + (t.st / 1024).toFixed(0) + ' KB') : '--';
+      const tdFree = document.createElement('td');
+      tdFree.className = 'num';
+      tdFree.textContent = (t.sf || 0) + ' B';
+      tr.append(tdName, tdUsed, tdFree, makeBarCell(pct));
+      return tr;
+    }));
+  }
+
+  /* ---- 功耗（沿用原来的渲染）---- */
+  renderPower(p);
+
+  const btn = $('#btn-pmlock');
+  if (btn && !btn.dataset.on) {
+    btn.dataset.on = '1';
+    btn.textContent = '已开启（点此关闭）';
+  }
+}
+
+/* DFS 实验：让固件拉高主频，观察曲线怎么跳 */
+async function runPmTest(core, busy) {
+  if (!requireAuth()) return;
+  const msg = $('#pmtest-msg');
+  msg.textContent = '已触发，接下来 10 秒看图…';
+  try {
+    const r = await apiFetch('/api/pmtest?ms=10000&core=' + core + '&busy=' + (busy ? 1 : 0),
+                             {cache:'no-store'});
+    const j = await r.json();
+    msg.textContent = j.ok ? ('进行中：核 ' + j.core + (j.busy ? ' 满载' : ' 仅持锁'))
+                           : ('未启动：' + (j.err || '未知'));
+  } catch (e) { msg.textContent = '请求失败'; }
+}
+async function setSrc(mode) {
+  if (!requireAuth()) return;
+  try { await apiFetch('/api/psrc?mode=' + mode, {cache:'no-store'}); } catch (e) {}
+  setTimeout(refreshState, 400);
+}
+$('#btn-src-auto').onclick = () => setSrc(0);
+$('#btn-src-usb').onclick = () => setSrc(1);
+$('#btn-src-bat').onclick = () => setSrc(2);
+
+$('#btn-busy').onclick = () => runPmTest(1, true);
+$('#btn-lock').onclick = () => runPmTest(1, false);
+
+/* 二级菜单切换 */
+document.querySelectorAll('.tab').forEach(btn => {
+  btn.onclick = () => {
+    TM_TAB = btn.dataset.tab;
+    document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b === btn));
+    document.querySelectorAll('.tm-panel').forEach(pl =>
+      pl.hidden = (pl.dataset.panel !== TM_TAB));
+  };
+});
+
+/* ---------------- 手动省电 ---------------- */
+function renderPower(p) {
+  if (!p) return;
+  $('#pwr-mode').textContent = p.save_mode ? '省电已开启' : '正常模式';
+  $('#pwr-src').textContent = 'CPU 固定 240 MHz ｜ ' +
+    (p.save_mode
+      ? 'Wi-Fi 按需唤醒，关闭秒显示'
+      : 'Wi-Fi 保持连接，显示秒');
+}
+
+/* 排障开关：一键释放/恢复 LVGL 的高频锁，用来验证 DFS 能不能降频 */
+async function togglePmLock() {
+  if (!requireAuth()) return;
+  const cur = $('#btn-pmlock').dataset.on === '1';
+  try {
+    const r = await apiFetch('/api/pmlock?on=' + (cur ? '0' : '1'), {cache:'no-store'});
+    const j = await r.json();
+    $('#btn-pmlock').dataset.on = j.enabled ? '1' : '0';
+    $('#btn-pmlock').textContent = j.enabled ? '已开启（点此关闭）' : '已关闭（点此开启）';
+    $('#pmlock-msg').textContent = j.enabled ? '' : '渲染会跑在低频，观察上面的主频';
+  } catch (e) { $('#pmlock-msg').textContent = '请求失败'; }
+}
+$('#btn-pmlock').onclick = togglePmLock;
+
+async function refreshState() {
+  try {
+    const r = await fetch('/api/state', {cache:'no-store'});
+    const s = await r.json();
+    $('#clock').textContent = s.time || '--:--:--';
+    $('#date').textContent = (s.date || '') + ' ' + (s.weekday || '') +
+                             '   运行 ' + Math.floor((s.uptime_s||0)/60) + ' 分钟';
+    const link = $('#link');
+    const online = s.wifi && s.wifi.state === 'connected';
+    link.textContent = online ? '在线' : '离线';
+    link.className = 'pill' + (online ? '' : ' off');
+
+    $('#wifi-ip').textContent  = txt(s.wifi && s.wifi.ip);
+    $('#wifi-sub').textContent = s.wifi ? ((s.wifi.ssid || '') + ' · ' + (s.wifi.rssi||0) + ' dBm · ' +
+                                 (s.wifi.ntp ? '已校时' : '未校时')) : '--';
+    $('#pow').textContent      = s.power && s.power.valid ? fmt(s.power.v,2) + ' V' : '--';
+    $('#pow-sub').textContent  = s.power && s.power.valid ? (s.power.pct + '%' +
+                                 (s.power.chg ? ' · 充电中' : '')) : '--';
+    $('#indoor').textContent   = s.indoor && s.indoor.valid ? fmt(s.indoor.t) + ' ℃' : '--';
+    $('#indoor-sub').textContent = s.indoor && s.indoor.valid ? '湿度 ' + fmt(s.indoor.h,0) + '%' : '--';
+    $('#wx').textContent       = s.weather && s.weather.valid ? fmt(s.weather.temp) + ' ℃' : '等待数据';
+    $('#wx-sub').textContent   = s.weather ? ((s.weather.text||'') + ' · ' + (s.weather.city||'') +
+                                 ' · 预警 ' + (s.weather.alerts||0) + ' 条') : '--';
+    $('#elec').textContent     = s.elec && s.elec.valid ? fmt(s.elec.balance,2) + ' 度' : '等待数据';
+    $('#elec-sub').textContent = s.elec && s.elec.valid ? ((s.elec.low ? '⚠ 余额不足' : '正常') +
+                                 ' · 用量 ' + fmt(s.elec.usage,1)) : '--';
+    $('#sched').textContent    = s.sched ? ('今 ' + s.sched.today + ' / 明 ' + s.sched.tomorrow) : '--';
+    $('#sched-sub').textContent = s.sched ? ('共 ' + s.sched.total + ' 条') : '--';
+
+    renderTM(s);
+
+    if (s.svc) {
+      renderSvc('svc-weather', '天气 API', s.svc.weather);
+      renderSvc('svc-mqtt',    'MQTT（电费）', s.svc.mqtt);
+      renderSvc('svc-ntp',     'NTP（校时）', s.svc.ntp);
+    }
+  } catch (e) { /* 设备重启时正常会失败，忽略 */ }
+}
+
+/* ---------------- 服务地址 ---------------- */
+async function loadQuotaConfig() {
+  const r = await apiFetch('/api/quota', {cache:'no-store'});
+  if (!r.ok) return;
+  const q = await r.json();
+  $('#c-q-kimi-host').value = q.kimi_endpoint || '';
+  $('#c-q-ds-host').value = q.deepseek_endpoint || '';
+  $('#c-q-kimi-key').value = '';
+  $('#c-q-ds-key').value = '';
+  $('#c-q-kimi-key').placeholder = q.kimi_key_set ? '已设置（留空保持不变）' : '未设置';
+  $('#c-q-ds-key').placeholder = q.deepseek_key_set ? '已设置（留空保持不变）' : '未设置';
+  $('#c-q-kimi-clear').checked = false;
+  $('#c-q-ds-clear').checked = false;
+  $('#c-q-iv').value = q.interval_min || 30;
+}
+
+async function loadConfig() {
+  if (!AUTH_TOKEN) {
+    $('#cfgmsg').textContent = '请先输入管理令牌并登录';
+    return;
+  }
+  try {
+    const r = await apiFetch('/api/config', {cache:'no-store'});
+    if (!r.ok) {
+      $('#cfgmsg').textContent = (r.status === 401)
+        ? '需要管理令牌：请在上方输入'
+        : ('读取失败：HTTP ' + r.status);
+      return;
+    }
+    const c = await r.json();
+    const w = c.weather || {}, m = c.mqtt || {}, n = c.ntp || {};
+    $('#c-wx-host').value = txt(w.host, '');
+    /* 秘密永不回传：输入框留空，只用 placeholder 表示"设备上是否已设置"。 */
+    $('#c-wx-key').value = '';
+    $('#c-wx-key').placeholder = w.key_set ? '已设置（留空保持不变）' : '未设置（可填入）';
+    $('#c-wx-key-clear').checked = false;
+    $('#c-wx-loc').value  = txt(w.location, '');
+    $('#c-wx-city').value = txt(w.city, '');
+    $('#c-wx-iv').value   = w.interval_min || 30;
+    $('#c-mq-host').value = txt(m.host, '');
+    $('#c-mq-port').value = m.port || 1883;
+    $('#c-mq-topic').value = txt(m.topic, '');
+    $('#c-mq-command-topic').value = txt(m.command_topic, 'electricity/reminder/command');
+    $('#c-mq-response-topic').value = txt(m.response_topic, 'electricity/reminder/response');
+    $('#c-mq-query-iv').value = m.query_interval_min || 5;
+    $('#c-mq-user').value = txt(m.user, '');
+    $('#c-mq-pass').value = '';
+    $('#c-mq-pass').placeholder = m.pass_set ? '已设置（留空保持不变）' : '未设置（可填入）';
+    $('#c-mq-pass-clear').checked = false;
+    $('#c-ntp1').value = txt(n.s1, '');
+    $('#c-ntp2').value = txt(n.s2, '');
+    $('#c-ntp3').value = txt(n.s3, '');
+    await loadQuotaConfig();
+    $('#cfgmsg').textContent = '已读取当前配置（秘密只显示是否已设置）';
+  } catch (e) { $('#cfgmsg').textContent = '读取失败：' + e; }
+}
+
+async function saveConfig() {
+  if (!requireAuth()) return;
+
+  const body = {
+    weather: { host: $('#c-wx-host').value.trim(),
+               location: $('#c-wx-loc').value.trim(), city: $('#c-wx-city').value.trim(),
+               interval_min: parseInt($('#c-wx-iv').value, 10) || 30 },
+    mqtt:    { host: $('#c-mq-host').value.trim(), port: parseInt($('#c-mq-port').value, 10) || 1883,
+               topic: $('#c-mq-topic').value.trim(),
+               command_topic: $('#c-mq-command-topic').value.trim(),
+               response_topic: $('#c-mq-response-topic').value.trim(),
+               query_interval_min: parseInt($('#c-mq-query-iv').value, 10) || 5,
+               user: $('#c-mq-user').value.trim() },
+    ntp:     { s1: $('#c-ntp1').value.trim(), s2: $('#c-ntp2').value.trim(),
+               s3: $('#c-ntp3').value.trim() }
+  };
+
+  /* 留空 / 不提交 = 保持旧秘密；勾选"清除" = 显式发送 null。 */
+  const wxKey = $('#c-wx-key').value.trim();
+  if ($('#c-wx-key-clear').checked) body.weather.key = null;
+  else if (wxKey) body.weather.key = wxKey;
+
+  const mqPass = $('#c-mq-pass').value.trim();
+  if ($('#c-mq-pass-clear').checked) body.mqtt.pass = null;
+  else if (mqPass) body.mqtt.pass = mqPass;
+
+  const quotaBody = {
+    kimi_endpoint: $('#c-q-kimi-host').value.trim(),
+    deepseek_endpoint: $('#c-q-ds-host').value.trim(),
+    interval_min: parseInt($('#c-q-iv').value, 10) || 30
+  };
+  const kimiKey = $('#c-q-kimi-key').value.trim();
+  const dsKey = $('#c-q-ds-key').value.trim();
+  if ($('#c-q-kimi-clear').checked) quotaBody.kimi_key = null;
+  else if (kimiKey) quotaBody.kimi_key = kimiKey;
+  if ($('#c-q-ds-clear').checked) quotaBody.deepseek_key = null;
+  else if (dsKey) quotaBody.deepseek_key = dsKey;
+
+  $('#cfgmsg').textContent = '正在保存…';
+  try {
+    const quotaResp = await apiFetch('/api/quota', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(quotaBody)
+    });
+    const quotaJson = await quotaResp.json().catch(() => ({}));
+    if (!(quotaResp.ok && quotaJson.ok)) {
+      $('#cfgmsg').textContent = '额度配置保存失败：' + (quotaJson.error || ('HTTP ' + quotaResp.status));
+      return;
+    }
+    const r = await apiFetch('/api/config', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body)
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!(r.ok && j.ok)) {
+      $('#cfgmsg').textContent = '保存失败：' + (j.error || ('HTTP ' + r.status));
+      return;
+    }
+
+    let savedLine = '';
+    if (j.saved) {
+      savedLine = '设备读回：' + j.saved.weather_host +
+                  '  Key=' + (j.saved.key_set ? '已设置' : '空') +
+                  '  MQTT密码=' + (j.saved.pass_set ? '已设置' : '空') + '\n';
+    }
+    /* 重连是异步的：httpd 立即返回，结果在“服务连通性”卡片里刷新。 */
+    await loadConfig();
+    $('#cfgmsg').textContent = savedLine +
+      '配置已保存并应用；重连在后台进行，结果看“服务连通性”。';
+    refreshState();
+  } catch (e) { $('#cfgmsg').textContent = '保存失败：' + e; }
+}
+
+$('#btn-save-cfg').onclick = saveConfig;
+$('#btn-reload-cfg').onclick = loadConfig;
+$('#btn-quota-refresh').onclick = async () => {
+  if (!requireAuth()) return;
+  $('#quotamsg').textContent = '已提交，后台查询中…';
+  try {
+    const r = await apiFetch('/api/quota/refresh', {method:'POST'});
+    const j = await r.json();
+    $('#quotamsg').textContent = j.ok ? '查询已排队，结果稍后显示在预留区' : ('失败：' + (j.error || r.status));
+  } catch (e) { $('#quotamsg').textContent = '提交失败：' + e; }
+};
+
+/* ---------------- 日志 ---------------- */
+async function refreshLogs() {
+  if (!$('#autolog').checked) return;
+  if (!AUTH_TOKEN) {
+    $('#logmsg').textContent = '需要登录后查看日志';
+    return;
+  }
+  try {
+    const r = await apiFetch('/api/logs?tail=16384');
+    if (!r.ok) {
+      $('#logmsg').textContent = '读取失败 (' + r.status + ')';
+      return;
+    }
+    const t = await r.text();
+    const el = $('#log');
+    const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 20;
+    el.textContent = t;
+    if (atBottom) el.scrollTop = el.scrollHeight;
+    $('#logmsg').textContent = t.length + ' 字节';
+  } catch (e) {}
+}
+$('#clearlog').onclick = () => { $('#log').textContent = ''; };
+$('#autolog').onchange = () => { if ($('#autolog').checked) refreshLogs(); };
+
+/* ---------------- 日程 ---------------- */
+$('#schedfile').onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  $('#schedjson').value = await f.text();
+  $('#schedmsg').textContent = '已载入 ' + f.name;
+};
+
+async function uploadSched(mode) {
+  if (!requireAuth()) return;
+  let obj;
+  try { obj = JSON.parse($('#schedjson').value); }
+  catch (err) { $('#schedmsg').textContent = 'JSON 解析失败：' + err.message; return; }
+  if (!obj.items && Array.isArray(obj)) obj = {items: obj};
+  obj.mode = mode;
+  $('#schedmsg').textContent = '上传中…';
+  try {
+    const r = await apiFetch('/api/sched', {method:'POST', headers:{'Content-Type':'application/json'},
+                                            body: JSON.stringify(obj)});
+    const j = await r.json();
+    $('#schedmsg').textContent = j.ok ? ('成功写入 ' + j.written + ' 条，失败 ' + (j.failed||0) +
+                                         ' 条，设备共 ' + (j.total||'?') + ' 条')
+                                      : ('失败：' + (j.error || r.status));
+    refreshState();
+  } catch (e) { $('#schedmsg').textContent = '上传失败：' + e; }
+}
+$('#btn-replace').onclick = () => uploadSched('replace');
+$('#btn-append').onclick  = () => uploadSched('append');
+
+$('#btn-export').onclick = async () => {
+  try {
+    const r = await apiFetch('/api/sched?all=1');
+    const j = await r.json();
+    const blob = new Blob([JSON.stringify(j, null, 2)], {type:'application/json'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'schedule.json';
+    a.click();
+    $('#schedmsg').textContent = '已导出 ' + (j.items ? j.items.length : 0) + ' 条';
+  } catch (e) { $('#schedmsg').textContent = '导出失败：' + e; }
+};
+
+/* ---------------- SD 卡 / 文件 ---------------- */
+function humanBytes(v) {
+  if (v === null || v === undefined || isNaN(v)) return '--';
+  let n = Number(v), i = 0;
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return (i === 0 ? n.toFixed(0) : n.toFixed(1)) + ' ' + units[i];
+}
+
+async function uploadSdFile(inputId, url, msgId) {
+  if (!requireAuth()) return;
+  const f = $(inputId).files[0];
+  if (!f) { $(msgId).textContent = '先选择文件'; return; }
+  $(msgId).textContent = '上传中…';
+  try {
+    const r = await apiFetch(url, {method:'POST', headers:{'Content-Type':'application/octet-stream'}, body:f});
+    const j = await r.json();
+    $(msgId).textContent = j.ok ? ('已保存 ' + j.path + '（' + j.written + ' 字节）')
+                                : ('失败：' + (j.error || r.status));
+  } catch (e) { $(msgId).textContent = '上传失败：' + e; }
+}
+$('#btn-ics').onclick = () => uploadSdFile('#icsfile', '/api/calendar/ics', '#icsmsg');
+
+/* 解析 SD 上的 calendar.ics 并**覆盖**当前全部日程（导入前设备自动备份）。 */
+$('#btn-ics-import').onclick = async () => {
+  if (!confirm('将用 SD 卡上的 calendar.ics 覆盖当前全部日程；导入前会自动备份到 /sdcard/data/schedule_backup.json。继续？')) return;
+  if (!requireAuth()) return;
+  const btn = $('#btn-ics-import');
+  const msg = $('#icsimportmsg');
+  btn.disabled = true;
+  msg.textContent = '导入中…';
+  try {
+    const r = await apiFetch('/api/calendar/ics/import', {method:'POST'});
+    const j = await r.json();
+    if (j.ok) {
+      msg.textContent = '已导入 ' + j.imported + ' 条（窗口 ' + j.window_from + ' ~ ' + j.window_to +
+                        '，截断 ' + (j.dropped_cap || 0) + ' 条，跳过 ' + (j.unsupported_rrule || 0) + ' 条不支持）';
+      refreshState();
+    } else {
+      msg.textContent = '导入失败：' + (j.error || ('HTTP ' + r.status));
+    }
+  } catch (e) {
+    msg.textContent = '导入失败：' + e;
+  } finally {
+    btn.disabled = false;
+  }
+  refreshSd();
+};
+$('#btn-data').onclick = async () => {
+  const f = $('#datafile').files[0];
+  if (!f) { $('#datamsg').textContent = '先选择文件'; return; }
+  await uploadSdFile('#datafile', '/api/file?name=' + encodeURIComponent(f.name), '#datamsg');
+  refreshSd();
+};
+
+/* 状态行 + 文件表格。全部由 /api/sd 一次取回，避免多次请求。 */
+async function refreshSd() {
+  const status = $('#sd-status');
+  const tbody = $('#sd-files');
+  const note = $('#sd-note');
+  if (!AUTH_TOKEN) {
+    status.textContent = '需要先登录管理令牌';
+    tbody.innerHTML = '<tr><td colspan="4" class="sub">登录后自动加载…</td></tr>';
+    note.textContent = '';
+    return;
+  }
+  try {
+    const r = await apiFetch('/api/sd', {cache:'no-store'});
+    const j = await r.json();
+    if (!r.ok || !j.ok) {
+      status.textContent = '读取失败：' + (j.error || ('HTTP ' + r.status));
+      tbody.innerHTML = '<tr><td colspan="4" class="sub">读取失败</td></tr>';
+      return;
+    }
+    if (!j.mounted) {
+      status.textContent = '未挂载（无卡或挂载失败）';
+      status.classList.add('err');
+      tbody.innerHTML = '<tr><td colspan="4" class="sub">SD 卡不可用</td></tr>';
+      note.textContent = '';
+      return;
+    }
+    status.classList.remove('err');
+    status.textContent = '已挂载 ' + j.mount + ' · 已用 ' + humanBytes(j.used) +
+                         ' / 共 ' + humanBytes(j.total) + ' · 剩余 ' + humanBytes(j.free);
+    const files = j.files || [];
+    tbody.textContent = '';
+    if (files.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="4" class="sub">/sdcard/data 下没有文件</td></tr>';
+    } else {
+      for (const f of files) {
+        const tr = document.createElement('tr');
+        const tdName = document.createElement('td');
+        tdName.textContent = f.name;
+        const tdSize = document.createElement('td');
+        tdSize.className = 'num';
+        tdSize.textContent = humanBytes(f.size);
+        const tdDl = document.createElement('td');
+        const bDl = document.createElement('button');
+        bDl.textContent = '下载';
+        bDl.dataset.act = 'dl';
+        bDl.dataset.name = f.name;
+        tdDl.appendChild(bDl);
+        const tdDel = document.createElement('td');
+        const bDel = document.createElement('button');
+        bDel.textContent = '删除';
+        bDel.dataset.act = 'del';
+        bDel.dataset.name = f.name;
+        tdDel.appendChild(bDel);
+        tr.append(tdName, tdSize, tdDl, tdDel);
+        tbody.appendChild(tr);
+      }
+    }
+    note.textContent = j.truncated ? '文件超过 ' + files.length + ' 个，仅显示前 ' + files.length + ' 个' : '';
+    const lg = j.log;
+    if (lg) {
+      note.textContent += (note.textContent ? ' · ' : '') +
+        'SD 日志 ' + humanBytes(lg.size) + (lg.prev_size ? ('（上一份 ' + humanBytes(lg.prev_size) + '）') : '');
+    }
+  } catch (e) {
+    status.textContent = '读取失败：' + e;
+    tbody.innerHTML = '<tr><td colspan="4" class="sub">读取失败</td></tr>';
+  }
+}
+
+async function downloadSd(name) {
+  try {
+    const r = await apiFetch('/api/file?name=' + encodeURIComponent(name));
+    if (!r.ok) {
+      let j = {};
+      try { j = await r.json(); } catch (e) {}
+      $('#datamsg').textContent = '下载失败：' + (j.error || ('HTTP ' + r.status));
+      return;
+    }
+    const blob = await r.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    $('#datamsg').textContent = '已下载 ' + name;
+  } catch (e) { $('#datamsg').textContent = '下载失败：' + e; }
+}
+
+async function deleteSd(name) {
+  if (!confirm('确定删除 /sdcard/data/' + name + ' ？此操作不可恢复。')) return;
+  try {
+    const r = await apiFetch('/api/file?name=' + encodeURIComponent(name), {method:'DELETE'});
+    const j = await r.json();
+    $('#datamsg').textContent = j.ok ? ('已删除 ' + j.removed)
+                                     : ('删除失败：' + (j.error || ('HTTP ' + r.status)));
+  } catch (e) { $('#datamsg').textContent = '删除失败：' + e; }
+  refreshSd();
+}
+
+$('#sd-files').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const name = b.dataset.name;
+  if (b.dataset.act === 'dl') downloadSd(name);
+  else if (b.dataset.act === 'del') deleteSd(name);
+});
+$('#btn-sd-refresh').onclick = () => refreshSd();
+$('#btn-sd-log').onclick = async () => {
+  if (!requireAuth()) return;
+  const pre = $('#sd-log');
+  pre.hidden = false;
+  pre.textContent = '读取中…';
+  try {
+    const r = await apiFetch('/api/sd/log?tail=8192', {cache:'no-store'});
+    if (!r.ok) {
+      let j = {};
+      try { j = await r.json(); } catch (e) {}
+      pre.textContent = '读取失败：' + (j.error || ('HTTP ' + r.status));
+      return;
+    }
+    pre.textContent = await r.text();
+    pre.scrollTop = pre.scrollHeight;
+  } catch (e) { pre.textContent = '读取失败：' + e; }
+};
+
+/* ---------------- OTA ---------------- */
+$('#btn-ota').onclick = () => {
+  if (!requireAuth()) return;
+  const f = $('#otafile').files[0];
+  if (!f) { $('#otamsg').textContent = '先选一个 .bin 文件'; return; }
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/ota');
+  xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+  xhr.setRequestHeader('Authorization', 'Bearer ' + AUTH_TOKEN);
+  xhr.upload.onprogress = e => {
+    if (!e.lengthComputable) return;
+    const p = Math.round(e.loaded * 100 / e.total);
+    $('#otabar').style.width = p + '%';
+    $('#otamsg').textContent = '上传中 ' + p + '%（' + Math.round(e.loaded/1024) + ' KB / ' +
+                               Math.round(e.total/1024) + ' KB）';
+  };
+  xhr.onload = () => {
+    let j = {};
+    try { j = JSON.parse(xhr.responseText); } catch (e) {}
+    if (xhr.status === 200 && j.ok) {
+      $('#otabar').style.width = '100%';
+      $('#otamsg').textContent = '校验通过，设备正在重启切到新固件…';
+    } else {
+      $('#otamsg').textContent = '失败：' + (j.error || xhr.status);
+      $('#otabar').style.width = '0';
+    }
+  };
+  xhr.onerror = () => { $('#otamsg').textContent = '网络错误（设备可能已重启）'; };
+  xhr.send(f);
+};
+
+$('#btn-reboot').onclick = async () => {
+  if (!requireAuth()) return;
+  if (!confirm('确定重启设备？')) return;
+  try { await apiFetch('/api/reboot', {method:'POST'}); } catch (e) {}
+  $('#otamsg').textContent = '已发送重启命令';
+};
+
+async function triggerTestAlert(clearOnly) {
+  if (!requireAuth()) return;
+  const msg = $('#wx-alert-msg');
+  msg.textContent = clearOnly ? '正在清除…' : '正在发送模拟预警…';
+  try {
+    const r = await apiFetch('/api/weather/test_alert', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({clear: !!clearOnly})
+    });
+    const j = await r.json();
+    msg.textContent = j.ok ? (clearOnly ? '已清除预警' : ('已注入 ' + j.alerts + ' 条轮播预警')) : ('失败：' + (j.error || r.status));
+    refreshState();
+  } catch (e) {
+    msg.textContent = '请求失败：' + e;
+  }
+}
+$('#btn-wx-alert').onclick = () => triggerTestAlert(false);
+$('#btn-wx-alert-clr').onclick = () => triggerTestAlert(true);
+
+if (AUTH_TOKEN) {
+  authMsg('已从本标签页会话恢复登录');
+  loadConfig();
+  refreshSd();
+} else {
+  authMsg('配置、OTA、日程写入和排障接口需要令牌（设备串口首次启动时打印）');
+}
+refreshState();
+refreshLogs();
+setInterval(refreshState, 1000);
+setInterval(refreshLogs, 2500);
+</script>
+</body>
+</html>

@@ -1,0 +1,101 @@
+menu "RLCD 显示（ESP32-S3-RLCD-4.2）"
+
+    choice RLCD_PIXEL_MAP
+        prompt "帧缓冲单元行序（唯一的方向修正开关）"
+        default RLCD_PIXEL_MAP_ROW_INVERTED
+        help
+            ST7305 mono 模式下 1 个字节 = 2 列 x 4 行像素，这一点由微雪官方
+            Demo（display_bsp.cpp 的 InitLandscapeLUT）与 rtt-pkgs-st7305
+            两处实现共同确认（见 bsp_display.h）。
+
+            本开关只影响这 4 行的**上下顺序**：
+              开（默认）= 官方原式：行序自底向上。整屏内容上下正立。
+              关         = 行序自顶向下。整屏内容会**上下颠倒**。
+
+            保留它是因为这是唯一一个"两种写法都能渲染出看起来正常的图"的
+            参数（纯色块完全看不出差别，只有上下不对称的内容才看得出来），
+            万一将来换批次面板需要翻转，有现成的对照开关。
+            改动后请跑：python tools/check_pixel_map.py
+
+        config RLCD_PIXEL_MAP_ROW_INVERTED
+            bool "与官方 InitLandscapeLUT 一致（默认，勿改）"
+
+        config RLCD_PIXEL_MAP_ROW_NORMAL
+            bool "行自顶向下（仅用于确认上一条）"
+    endchoice
+
+    config RLCD_SELFTEST
+        bool "开机运行裸机显示自检（循环 9 张已知图案）"
+        default n
+        help
+            开启后 app_main 会在初始化屏幕之后、构建界面之前，
+            循环显示 9 张语义绝对明确的图案，并在串口打印当前是哪一张：
+
+              0 = 左上角 100x100 出墨方块（走映射，应为正方形）
+              1 = 四边框 + 水平中线（走映射，应为规整边框）
+              2 = 每 15 字节交替 墨/纸（不走映射）
+              3 = 每 8 字节一组交替 墨/纸（不走映射）
+              4 = 极性判据：白底 + 中央黑方块（黑底白块则极性反了）
+              5 = 字节流刻度尺，每 1875 字节一个墨块（共 8 个）
+              6 = 在已知字节下标处各点 1 个字节
+              7 = 自校准点阵 10x10（数点 + 量点距）
+              8 = 版本戳：顶部全宽横条 + 23 格版本条（确认烧的是哪一版）
+
+            用途：
+              · 图案 8 是**版本判据**。排查显示问题时最常见的浪费是
+                "不知道设备跑的是哪一版"，它直接把版本画在屏幕上。
+                拿到照片后可用
+                    python tools/check_build_stamp.py <hh:mm:ss>
+                算出期望图案，逐格对照即可。
+              · 图案 4 是极性判据 —— 应显示白底 + 中央黑方块。
+              · 图案 7 是映射判据 —— 应数到 100 个点、横 10 列竖 10 行，
+                且横竖点距之比 ≈ 40:30。点数不足说明有设计行被合并；
+                点被拉成竖线说明单元内行序不对，横线则是列序不对。
+              · 图案 2/3 判定字节分组方向。
+              · 图案 5/6 把帧缓冲当长字节流，完全不依赖行列假设。
+            诊断完成后请关掉本项。
+
+    config RLCD_SELFTEST_DWELL_SEC
+        int "每张自检图案停留秒数"
+        default 4
+        range 1 60
+        depends on RLCD_SELFTEST
+        help
+            留久一点方便拍照。手机上拍反光屏建议 >= 6 秒。
+
+    config RLCD_SELFTEST_ROUNDS
+        int "自检跑几轮后进主界面"
+        default 1
+        range 1 1000
+        depends on RLCD_SELFTEST
+        help
+            自检**不是死循环**（死循环会把 ui_init 等后续代码变成不可达代码，
+            链接器会把整个 UI/LVGL 丢掉，镜像从 1.7MB 缩到 0.3MB 且不报错）。
+            因此这里用"跑 N 轮"来控制在自检上停留多久：
+              1  = 跑完一轮就进主界面（正常使用）
+              调大 = 停在自检上反复拍照比对
+
+    config RLCD_SELFTEST_PATTERN_ONLY
+        bool "判别实验：只画图案，完全不初始化 LVGL / 界面"
+        default n
+        depends on RLCD_SELFTEST
+        help
+            打开后跳过 bsp_lvgl_init() 与 ui_init()，屏幕上只循环显示几何
+            图案。这是用来区分"面板驱动问题"和"LVGL 集成问题"的对照实验：
+
+              图案干净 → 驱动与面板设置没问题，花屏出在 LVGL 集成里
+              图案也花 → 驱动或面板设置有问题
+
+            注意：本模式下程序停在 for(;;) 里，后面的 LVGL/UI 代码会成为
+            不可达代码被链接器丢掉，镜像会明显变小 —— 这是**预期行为**，
+            不要按 README §7.7 那条"镜像变小＝有 bug"来处理。
+
+    config RLCD_SELFTEST_ONLY_PATTERN
+        bool "只显示图案 8（版本戳）"
+        default n
+        depends on RLCD_SELFTEST
+        help
+            与上一项不同：本项仍然正常初始化 LVGL 与界面，只是把自检
+            缩减为只显示版本戳图案 8。用来确认"设备到底跑哪一版"。
+
+endmenu

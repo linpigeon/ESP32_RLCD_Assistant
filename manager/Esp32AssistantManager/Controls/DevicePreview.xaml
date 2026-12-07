@@ -1,0 +1,428 @@
+<UserControl x:Class="Esp32AssistantManager.Controls.DevicePreview"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <SolidColorBrush x:Key="EinkPaper" Color="#F8F9FA"/>
+        <SolidColorBrush x:Key="EinkInk" Color="#111111"/>
+        <SolidColorBrush x:Key="EinkSoftLine" Color="#B6BCC6"/>
+        <SolidColorBrush x:Key="EinkMuted" Color="#4F5663"/>
+
+        <Style x:Key="EinkCard" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource EinkPaper}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource EinkInk}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="6"/>
+        </Style>
+
+        <Style x:Key="EinkBar" TargetType="ProgressBar">
+            <Setter Property="Height" Value="9"/>
+            <Setter Property="Minimum" Value="0"/>
+            <Setter Property="Maximum" Value="100"/>
+            <Setter Property="Background" Value="{StaticResource EinkPaper}"/>
+            <Setter Property="Foreground" Value="{StaticResource EinkInk}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource EinkInk}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="1"/>
+        </Style>
+
+        <!-- 左栏：默认 AI 额度 + 语音唤醒/识别；SelectedView=ai 时展开全栏正文 -->
+        <Style x:Key="LeftCompactPanel" TargetType="Grid">
+            <Setter Property="Visibility" Value="Visible"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding SelectedView}" Value="ai"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="LeftExpandedPanel" TargetType="Grid">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding SelectedView}" Value="ai"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 右栏双视图卡片：默认资源卡 1/2，切 media 时切音乐卡 2/2 -->
+        <Style x:Key="RightPcCard" TargetType="Grid">
+            <Setter Property="Visibility" Value="Visible"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding SelectedView}" Value="media"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="RightMediaCard" TargetType="Grid">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding SelectedView}" Value="media"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 左栏顶部 Kimi ↔ Gemini 额度槽位切换 -->
+        <Style x:Key="TopKimiSlot" TargetType="StackPanel">
+            <Setter Property="Visibility" Value="Visible"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding ShowGeminiInPreview}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="TopGeminiSlot" TargetType="StackPanel">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding ShowGeminiInPreview}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid>
+        <Border Background="{StaticResource CardBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="14" Effect="{StaticResource CardShadow}"/>
+        <Border Padding="20,18" CornerRadius="14">
+            <StackPanel>
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Width="30" Height="30" CornerRadius="8" Background="{StaticResource AccentContainerBrush}" Margin="0,0,10,0">
+                            <TextBlock Text="&#xE7F4;" Style="{StaticResource IconStyle}" FontSize="14" Foreground="{StaticResource AccentBrush}"/>
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="4.2&quot; RLCD 屏幕预览" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="左栏 AI 额度与语音 · 右栏资源/媒体" Style="{StaticResource CaptionStyle}" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                        <Button Content="切额度" Command="{Binding TogglePreviewQuotaCommand}" Style="{StaticResource SmallSecondaryButtonStyle}" Margin="0,0,6,0" ToolTip="切换左栏主显示 Kimi / Gemini"/>
+                        <Button Content="切右栏" Command="{Binding ToggleRightPreviewViewCommand}" Style="{StaticResource SmallSecondaryButtonStyle}" Margin="0,0,6,0" ToolTip="切换右栏 电脑资源 1/2 ↔ 媒体播放 2/2"/>
+                        <Border Background="{StaticResource AccentContainerBrush}" CornerRadius="8" Padding="8,4" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding SelectedView}" Foreground="{StaticResource AccentBrush}" FontFamily="Consolas" FontSize="11" FontWeight="SemiBold"/>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+
+            <!-- 400 x 300 等比单色屏画布 -->
+            <Viewbox Stretch="Uniform" MaxWidth="460">
+                <Border Width="400" Height="300" Background="{StaticResource EinkPaper}"
+                        BorderBrush="#2C303A" BorderThickness="2" CornerRadius="10" Padding="8,6,8,6">
+                    <Border.Resources>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Foreground" Value="{StaticResource EinkInk}"/>
+                            <Setter Property="FontFamily" Value="Microsoft YaHei UI, Segoe UI"/>
+                        </Style>
+                    </Border.Resources>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="24"/>
+                            <RowDefinition Height="5"/>
+                            <RowDefinition Height="92"/>
+                            <RowDefinition Height="5"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="232"/>
+                            <ColumnDefinition Width="6"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <!-- 1. 顶部状态栏（纯图标：Wi-Fi/ᛒ | 温度计 | ⚡电费 | PC+电池） -->
+                        <Border Grid.Row="0" Grid.ColumnSpan="3" Style="{StaticResource EinkCard}" Padding="7,0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE701;" FontFamily="Segoe MDL2 Assets" FontSize="11" VerticalAlignment="Center"/>
+                                    <TextBlock Text="&#xE702;" FontFamily="Segoe MDL2 Assets" FontSize="11" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                                    <Ellipse Width="5" Height="5" Fill="{StaticResource EinkInk}" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                                    <Rectangle Width="1" Height="12" Fill="{StaticResource EinkSoftLine}" Margin="8,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE9CA;" FontFamily="Segoe MDL2 Assets" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                    <TextBlock Text="{Binding Device.IndoorText}" FontSize="10.5" TextTrimming="CharacterEllipsis" MaxWidth="92" VerticalAlignment="Center"/>
+                                    <Rectangle Width="1" Height="12" Fill="{StaticResource EinkSoftLine}" Margin="8,0"/>
+                                    <TextBlock Text="&#xE945;" FontFamily="Segoe MDL2 Assets" FontSize="11" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                                    <TextBlock Text="{Binding Device.ElectricityText}" FontSize="10.5" TextTrimming="CharacterEllipsis" MaxWidth="86" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Border BorderBrush="{StaticResource EinkInk}" BorderThickness="1" CornerRadius="2" Padding="4,0" Height="14" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Device.BatteryText}" FontSize="9" VerticalAlignment="Center" MaxWidth="42" TextTrimming="CharacterEllipsis"/>
+                                    </Border>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- 2. 左上：时钟 + 实况天气（轮廓图标 + 水滴湿度） -->
+                        <Border Grid.Row="2" Grid.Column="0" Style="{StaticResource EinkCard}" Padding="7,6">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="128"/>
+                                    <ColumnDefinition Width="1"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Device.ClockText}" FontSize="30" FontWeight="Bold" FontFamily="Consolas, Segoe UI" Margin="0,-2,0,4" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="实况时钟 · 预警胶囊位" FontSize="10" Foreground="{StaticResource EinkMuted}"/>
+                                </StackPanel>
+                                <Rectangle Grid.Column="1" Fill="{StaticResource EinkSoftLine}" Margin="0,4"/>
+                                <StackPanel Grid.Column="2" Margin="6,2,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="实况天气" FontSize="10" Foreground="{StaticResource EinkMuted}" HorizontalAlignment="Right"/>
+                                    <TextBlock Text="{Binding Device.WeatherText}" FontSize="11" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Right" MaxHeight="52" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- 3. 左下：左右双栏（左 AI 额度+语音唤醒/识别 | 右 PC资源 / 音乐卡片切换） -->
+                        <Border Grid.Row="4" Grid.Column="0" Style="{StaticResource EinkCard}" Padding="5,5">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="1"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+
+                                <!-- 左栏：AI 额度 + 语音唤醒/识别 -->
+                                <Grid Grid.Column="0" Margin="2,0,5,0">
+                                    <!-- 紧凑态：上额度 + 下语音唤醒/识别区 -->
+                                    <Grid Style="{StaticResource LeftCompactPanel}">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="1"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="1"/>
+                                            <RowDefinition Height="*"/>
+                                        </Grid.RowDefinitions>
+
+                                        <!-- 顶部可切换槽位：Kimi ↔ Gemini -->
+                                        <Grid Margin="0,0,0,4">
+                                            <StackPanel Style="{StaticResource TopKimiSlot}">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <TextBlock Text="Kimi" FontSize="11.5" FontWeight="SemiBold"/>
+                                                        <Ellipse Width="4" Height="4" Fill="{StaticResource EinkInk}" Margin="4,1,3,0"/>
+                                                        <Ellipse Width="4" Height="4" Stroke="{StaticResource EinkInk}" StrokeThickness="1" Margin="0,1,0,0"/>
+                                                    </StackPanel>
+                                                    <TextBlock Grid.Column="1" Text="{Binding KimiMonthlyResetText}" FontSize="8.5" Foreground="{StaticResource EinkMuted}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                </Grid>
+                                                <Grid Margin="0,3,0,2">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/><ColumnDefinition Width="28"/></Grid.ColumnDefinitions>
+                                                    <TextBlock Text="月" FontSize="9" VerticalAlignment="Center"/>
+                                                    <ProgressBar Grid.Column="1" Style="{StaticResource EinkBar}" Value="{Binding KimiPercentValue, Mode=OneWay}" Height="8"/>
+                                                    <TextBlock Grid.Column="2" Text="{Binding KimiPercentText}" FontSize="8.5" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                </Grid>
+                                                <Grid Margin="0,1,0,0">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/><ColumnDefinition Width="28"/></Grid.ColumnDefinitions>
+                                                    <TextBlock Text="5h" FontSize="8.5" VerticalAlignment="Center"/>
+                                                    <ProgressBar Grid.Column="1" Style="{StaticResource EinkBar}" Value="{Binding KimiFiveHourPercentValue, Mode=OneWay}" Height="8"/>
+                                                    <TextBlock Grid.Column="2" Text="{Binding KimiFiveHourPercentText}" FontSize="8.5" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                </Grid>
+                                            </StackPanel>
+
+                                            <StackPanel Style="{StaticResource TopGeminiSlot}">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <TextBlock Text="Gemini" FontSize="11.5" FontWeight="SemiBold"/>
+                                                        <Ellipse Width="4" Height="4" Stroke="{StaticResource EinkInk}" StrokeThickness="1" Margin="4,1,3,0"/>
+                                                        <Ellipse Width="4" Height="4" Fill="{StaticResource EinkInk}" Margin="0,1,0,0"/>
+                                                    </StackPanel>
+                                                    <TextBlock Grid.Column="1" Text="{Binding GeminiResetText}" FontSize="8" Foreground="{StaticResource EinkMuted}" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                </Grid>
+                                                <Grid Margin="0,3,0,2">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/><ColumnDefinition Width="28"/></Grid.ColumnDefinitions>
+                                                    <TextBlock Text="周" FontSize="9" VerticalAlignment="Center"/>
+                                                    <ProgressBar Grid.Column="1" Style="{StaticResource EinkBar}" Value="{Binding GeminiPercentValue, Mode=OneWay}" Height="8"/>
+                                                    <TextBlock Grid.Column="2" Text="{Binding GeminiPercentText}" FontSize="8.5" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                </Grid>
+                                                <Grid Margin="0,1,0,0">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/><ColumnDefinition Width="28"/></Grid.ColumnDefinitions>
+                                                    <TextBlock Text="5h" FontSize="8.5" VerticalAlignment="Center"/>
+                                                    <ProgressBar Grid.Column="1" Style="{StaticResource EinkBar}" Value="{Binding GeminiFiveHourPercentValue, Mode=OneWay}" Height="8"/>
+                                                    <TextBlock Grid.Column="2" Text="{Binding GeminiFiveHourPercentText}" FontSize="8.5" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                </Grid>
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <Rectangle Grid.Row="1" Fill="{StaticResource EinkSoftLine}"/>
+
+                                        <!-- DeepSeek（仅显示余额） -->
+                                        <Grid Grid.Row="2" Margin="0,4,0,4">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <TextBlock Text="DeepSeek" FontSize="10" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                            <TextBlock Grid.Column="1" Text="{Binding DeepSeekBalanceText}" FontSize="11" FontWeight="Bold" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        </Grid>
+
+                                        <Rectangle Grid.Row="3" Fill="{StaticResource EinkSoftLine}"/>
+
+                                        <!-- 专属语音唤醒 / 语音识别区（支持 3 行 + 省略号防溢出） -->
+                                        <StackPanel Grid.Row="4" Margin="0,4,0,0">
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                                                <TextBlock Text="&#xE720;" FontFamily="Segoe MDL2 Assets" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <Border Background="{StaticResource EinkInk}" CornerRadius="3" Padding="5,1">
+                                                    <TextBlock Text="{Binding AiStateDisplayText}" Foreground="{StaticResource EinkPaper}" FontSize="9" FontWeight="SemiBold"/>
+                                                </Border>
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding AiMessagePreviewText}" FontSize="9.5" TextWrapping="Wrap" MaxHeight="50" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <!-- 展开态：AI 长回复 + 底部额度底标 -->
+                                    <Grid Style="{StaticResource LeftExpandedPanel}">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="1"/>
+                                            <RowDefinition Height="*"/>
+                                            <RowDefinition Height="1"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+                                        <StackPanel Orientation="Horizontal" Margin="0,1,0,5">
+                                            <TextBlock Text="&#xE720;" FontFamily="Segoe MDL2 Assets" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                            <Border Background="{StaticResource EinkInk}" CornerRadius="3" Padding="6,1">
+                                                <TextBlock Text="{Binding AiStateDisplayText}" Foreground="{StaticResource EinkPaper}" FontSize="9.5" FontWeight="SemiBold"/>
+                                            </Border>
+                                        </StackPanel>
+                                        <Rectangle Grid.Row="1" Fill="{StaticResource EinkSoftLine}"/>
+                                        <TextBlock Grid.Row="2" Text="{Binding AiMessagePreviewText}" FontSize="10.5" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" Margin="0,5"/>
+                                        <Rectangle Grid.Row="3" Fill="{StaticResource EinkSoftLine}"/>
+                                        <TextBlock Grid.Row="4" Text="{Binding KimiPercentText, StringFormat=K {0}}" FontSize="8.5" Foreground="{StaticResource EinkMuted}" HorizontalAlignment="Center" Margin="0,3,0,0"/>
+                                    </Grid>
+                                </Grid>
+
+                                <Rectangle Grid.Column="1" Fill="{StaticResource EinkSoftLine}" Margin="0,3"/>
+
+                                <!-- 右栏：PC 资源监控（卡片 1/2）与 正在播放音乐（卡片 2/2）切换槽 -->
+                                <Grid Grid.Column="2" Margin="5,0,2,0">
+                                    <!-- 卡片 1/2：电脑资源监控 -->
+                                    <Grid Style="{StaticResource RightPcCard}">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="1"/>
+                                            <RowDefinition Height="*"/>
+                                            <RowDefinition Height="1"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+                                        <Grid Margin="0,0,0,4">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding Hostname}" FontSize="10" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Ellipse Width="5" Height="5" Fill="{StaticResource EinkInk}" Margin="0,0,3,0"/>
+                                                <Ellipse Width="5" Height="5" Stroke="{StaticResource EinkInk}" StrokeThickness="1"/>
+                                            </StackPanel>
+                                        </Grid>
+                                        <Rectangle Grid.Row="1" Fill="{StaticResource EinkSoftLine}"/>
+                                        <StackPanel Grid.Row="2" VerticalAlignment="Center">
+                                            <Grid Margin="0,0,0,2"><TextBlock Text="CPU" FontSize="9.5"/><TextBlock Text="{Binding CpuText}" FontSize="10.5" FontWeight="SemiBold" HorizontalAlignment="Right"/></Grid>
+                                            <ProgressBar Style="{StaticResource EinkBar}" Value="{Binding CpuPercent, Mode=OneWay}" Height="8" Margin="0,0,0,8"/>
+
+                                            <Grid Margin="0,0,0,2"><TextBlock Text="MEM" FontSize="9.5"/><TextBlock Text="{Binding MemoryText}" FontSize="10.5" FontWeight="SemiBold" HorizontalAlignment="Right"/></Grid>
+                                            <ProgressBar Style="{StaticResource EinkBar}" Value="{Binding MemoryPercent, Mode=OneWay}" Height="8" Margin="0,0,0,8"/>
+
+                                            <Grid Margin="0,0,0,2">
+                                                <TextBlock Text="↑ UP" FontSize="9" Foreground="{StaticResource EinkMuted}"/>
+                                                <TextBlock Text="{Binding NetUploadText}" FontSize="9.5" FontWeight="SemiBold" FontFamily="Consolas, Segoe UI" HorizontalAlignment="Right"/>
+                                            </Grid>
+                                            <Grid Margin="0,2,0,0">
+                                                <TextBlock Text="↓ DN" FontSize="9" Foreground="{StaticResource EinkMuted}"/>
+                                                <TextBlock Text="{Binding NetDownloadText}" FontSize="9.5" FontWeight="SemiBold" FontFamily="Consolas, Segoe UI" HorizontalAlignment="Right"/>
+                                            </Grid>
+                                        </StackPanel>
+                                        <Rectangle Grid.Row="3" Fill="{StaticResource EinkSoftLine}"/>
+                                        <Grid Grid.Row="4" Margin="0,3,0,0">
+                                            <Border Background="{StaticResource EinkInk}" CornerRadius="3" Padding="4,0" Height="13" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                <TextBlock Text="PC" Foreground="{StaticResource EinkPaper}" FontSize="8.5" FontWeight="Bold" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <TextBlock Text="资源监控 1/2" FontSize="8.5" Foreground="{StaticResource EinkMuted}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        </Grid>
+                                    </Grid>
+
+                                    <!-- 卡片 2/2：正在播放音乐 -->
+                                    <Grid Style="{StaticResource RightMediaCard}">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="1"/>
+                                            <RowDefinition Height="*"/>
+                                            <RowDefinition Height="1"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+                                        <Grid Margin="0,0,0,4">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                            <TextBlock Text="&#xE8D6;" FontFamily="Segoe MDL2 Assets" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                            <Border Grid.Column="1" Background="{StaticResource EinkInk}" CornerRadius="3" Padding="5,1" HorizontalAlignment="Left">
+                                                <TextBlock Text="{Binding MediaStateText}" Foreground="{StaticResource EinkPaper}" FontSize="9" FontWeight="SemiBold"/>
+                                            </Border>
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Ellipse Width="5" Height="5" Stroke="{StaticResource EinkInk}" StrokeThickness="1" Margin="0,0,3,0"/>
+                                                <Ellipse Width="5" Height="5" Fill="{StaticResource EinkInk}"/>
+                                            </StackPanel>
+                                        </Grid>
+                                        <Rectangle Grid.Row="1" Fill="{StaticResource EinkSoftLine}"/>
+                                        <StackPanel Grid.Row="2" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding MediaTitleText}" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap" MaxHeight="40" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding MediaArtistText}" FontSize="11" Margin="0,8,0,0" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding MediaSourceText}" FontSize="9.5" Foreground="{StaticResource EinkMuted}" Margin="0,6,0,0" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                        <Rectangle Grid.Row="3" Fill="{StaticResource EinkSoftLine}"/>
+                                        <Grid Grid.Row="4" Margin="0,3,0,0">
+                                            <Border Background="{StaticResource EinkInk}" CornerRadius="3" Padding="4,0" Height="13" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                <TextBlock Text="PC" Foreground="{StaticResource EinkPaper}" FontSize="8.5" FontWeight="Bold" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <TextBlock Text="媒体播放 2/2" FontSize="8.5" Foreground="{StaticResource EinkMuted}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        </Grid>
+                                    </Grid>
+                                </Grid>
+                            </Grid>
+                        </Border>
+
+                        <!-- 4. 右栏：宽版日程面板（146 x 259） -->
+                        <Border Grid.Row="2" Grid.RowSpan="3" Grid.Column="2" Style="{StaticResource EinkCard}" Padding="6,5">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="1"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="1"/>
+                                    <RowDefinition Height="*"/>
+                                    <RowDefinition Height="1"/>
+                                    <RowDefinition Height="18"/>
+                                </Grid.RowDefinitions>
+                                <StackPanel Margin="1,0,1,4">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <TextBlock Text="今日日程" FontSize="13.5" FontWeight="SemiBold"/>
+                                        <TextBlock Grid.Column="1" Text="周条" FontSize="9.5" Foreground="{StaticResource EinkMuted}" VerticalAlignment="Center"/>
+                                    </Grid>
+                                    <TextBlock Text="农历 · 节气倒计时" FontSize="9.5" Foreground="{StaticResource EinkMuted}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <Rectangle Grid.Row="1" Fill="{StaticResource EinkInk}"/>
+                                <UniformGrid Grid.Row="2" Columns="7" Margin="0,4,0,4">
+                                    <TextBlock Text="一" FontSize="9" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="二" FontSize="9" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="三" FontSize="9" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="四" FontSize="9" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="五" FontSize="9" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="六" FontSize="9" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="日" FontSize="9" HorizontalAlignment="Center"/>
+                                </UniformGrid>
+                                <Rectangle Grid.Row="3" Fill="{StaticResource EinkSoftLine}"/>
+                                <StackPanel Grid.Row="4" VerticalAlignment="Center" Margin="2,6">
+                                    <Border BorderBrush="{StaticResource EinkInk}" BorderThickness="1" CornerRadius="4" Padding="6,6">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="3"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <Rectangle Fill="{StaticResource EinkInk}" RadiusX="1" RadiusY="1"/>
+                                            <StackPanel Grid.Column="1" Margin="6,0,0,0">
+                                                <TextBlock Text="日程摘要" FontSize="11" FontWeight="SemiBold"/>
+                                                <TextBlock Text="{Binding Device.ScheduleText}" FontSize="10" Foreground="{StaticResource EinkMuted}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
+                                <Rectangle Grid.Row="5" Fill="{StaticResource EinkSoftLine}"/>
+                                <TextBlock Grid.Row="6" Text="长按 BOOT 展开月历" FontSize="9.5" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </Border>
+            </Viewbox>
+
+                <TextBlock Text="预览与固件同步：左栏常驻 AI 额度与语音状态，右栏在电脑资源（含上传/下载速率）与音乐播放之间切换。" Style="{StaticResource CaptionStyle}" Margin="2,10,0,0" FontSize="11" TextWrapping="Wrap"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>
