@@ -52,8 +52,21 @@ void view_schedule_mark_dirty(void);
 /** @brief 列表上下滚动 delta 张卡（KEY 双击 +1 / BOOT 双击 -1）。 */
 void view_schedule_scroll(int delta);
 
-/** @brief 日历展开/收起：展开时整月日历铺满右栏，收起回到周条 + 列表。 */
+/** 右栏三种模式：0=今日日程课表，1=UniversityToDo 云端待办，2=整月日历。 */
+typedef enum {
+    SCHED_VIEW_AGENDA = 0,
+    SCHED_VIEW_TODO   = 1,
+    SCHED_VIEW_MONTH  = 2,
+} sched_view_mode_t;
+
+/** @brief 轮换右栏视图：日程 → 云端待办 → 整月日历 → 日程（BOOT 长按）。 */
 void view_schedule_calendar_toggle(void);
+
+/** @brief 直接切换右栏视图模式（供语音指令 / Web API 调用）。 */
+void view_schedule_set_mode(sched_view_mode_t mode);
+
+/** @brief 查询当前右栏视图模式。 */
+sched_view_mode_t view_schedule_get_mode(void);
 
 /** @brief 当前日历是否展开（排障/提示带用）。 */
 bool view_schedule_is_expanded(void);

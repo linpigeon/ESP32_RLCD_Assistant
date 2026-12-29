@@ -22,6 +22,7 @@
 #include "mqtt_client.h"
 #include "net_config.h"
 #include "net_services.h"
+#include "proactive_alert.h"
 
 static const char *TAG = "elec";
 
@@ -94,6 +95,43 @@ static const char *status_text(const char *status)
     return status;
 }
 
+static bool alert_matches_room(const cJSON *item, const char *room_verify, const char *room_name)
+{
+    if (item == NULL) {
+        return false;
+    }
+    const bool has_verify = (room_verify != NULL && room_verify[0] != '\0');
+    const bool has_name = (room_name != NULL && room_name[0] != '\0');
+    if (cJSON_IsString(item) && item->valuestring != NULL) {
+        if (has_verify && strstr(item->valuestring, room_verify) != NULL) return true;
+        if (has_name && strstr(item->valuestring, room_name) != NULL) return true;
+        return (!has_verify && !has_name);
+    }
+    if (!cJSON_IsObject(item)) {
+        return false;
+    }
+    const cJSON *jv = cJSON_GetObjectItemCaseSensitive(item, "roomVerify");
+    if (cJSON_IsString(jv) && jv->valuestring != NULL && jv->valuestring[0] != '\0') {
+        return has_verify && strcmp(jv->valuestring, room_verify) == 0;
+    }
+    static const char *const kNameKeys[] = { "name", "roomName", "room" };
+    for (size_t i = 0; i < sizeof(kNameKeys) / sizeof(kNameKeys[0]); i++) {
+        const cJSON *jn = cJSON_GetObjectItemCaseSensitive(item, kNameKeys[i]);
+        if (cJSON_IsString(jn) && jn->valuestring != NULL && jn->valuestring[0] != '\0') {
+            if (has_name && (strcmp(jn->valuestring, room_name) == 0 ||
+                             strstr(jn->valuestring, room_name) != NULL ||
+                             strstr(room_name, jn->valuestring) != NULL)) {
+                return true;
+            }
+            if (has_verify && strstr(jn->valuestring, room_verify) != NULL) {
+                return true;
+            }
+            return false;
+        }
+    }
+    return false;
+}
+
 static bool extract_room(const cJSON *root, app_elec_t *e)
 {
     const cJSON *rooms = cJSON_GetObjectItemCaseSensitive(root, "rooms");
@@ -107,6 +145,9 @@ static bool extract_room(const cJSON *root, app_elec_t *e)
     if (cJSON_IsString(j) && j->valuestring != NULL) {
         (void)strlcpy(e->room, j->valuestring, sizeof(e->room));
     }
+    const cJSON *jrv = cJSON_GetObjectItemCaseSensitive(room, "roomVerify");
+    const char *room_verify = (cJSON_IsString(jrv) && jrv->valuestring != NULL) ? jrv->valuestring : "";
+
     const cJSON *balance = cJSON_GetObjectItemCaseSensitive(room, "balance");
     const cJSON *usage = cJSON_GetObjectItemCaseSensitive(room, "usage");
     if (!cJSON_IsNumber(balance) || !cJSON_IsNumber(usage)) {
@@ -122,18 +163,22 @@ static bool extract_room(const cJSON *root, app_elec_t *e)
         (void)strlcpy(e->status, "normal", sizeof(e->status));
     }
 
+    /* 仅统计归属于 rooms[0] 本房间的 lowBalanceAlerts，避免多房间报文中隔壁低余额误报 */
     const cJSON *alerts = cJSON_GetObjectItemCaseSensitive(root, "lowBalanceAlerts");
     if (cJSON_IsArray(alerts)) {
-        const int n = cJSON_GetArraySize(alerts);
-        e->alert_count = (uint8_t)((n > 255) ? 255 : n);
+        uint16_t matched = 0;
+        const cJSON *el = NULL;
+        cJSON_ArrayForEach(el, alerts) {
+            if (alert_matches_room(el, room_verify, e->room)) {
+                matched++;
+            }
+        }
+        e->alert_count = (uint8_t)((matched > 255U) ? 255U : matched);
     }
-    e->low = (strcmp(e->status, "normal") != 0) || (e->alert_count > 0);
-#if APP_ELEC_LOW_KWH_DEFAULT > 0
-    if (!e->low && e->balance < (float)APP_ELEC_LOW_KWH_DEFAULT) {
-        e->low = true;
-        (void)strlcpy(e->status, "warning", sizeof(e->status));
-    }
-#endif
+    /* 统一以本地可配阈值（proactive.elec_low_kwh）判断低电费，
+     * 避免上游 MQTT 定时报文自身 40 度预警导致状态栏和语音告警误触发 */
+    const float low_thresh = (float)proactive_alert_get_elec_low_kwh();
+    e->low = (e->balance <= low_thresh);
     return true;
 }
 

@@ -64,13 +64,27 @@ public sealed partial class DeviceManagementViewModel
             LogRefreshStatus = "已清空本机显示，设备日志未修改";
         });
         _logTimer.Tick += async (_, _) => await RefreshLogsSafelyAsync();
-        _logTimer.Start();
     }
 
     public void SetLogPageActive(bool active)
     {
         _isLogPageActive = active;
-        if (active) _ = RefreshLogsSafelyAsync();
+        if (active)
+        {
+            if (_latestTasks.Count > 0)
+            {
+                ReplaceCollection(Tasks, _latestTasks);
+            }
+            if (!_disposed && !_logTimer.IsEnabled)
+            {
+                _logTimer.Start();
+            }
+            _ = RefreshLogsSafelyAsync();
+        }
+        else
+        {
+            _logTimer.Stop();
+        }
     }
 
     private async Task RefreshLogsSafelyAsync()

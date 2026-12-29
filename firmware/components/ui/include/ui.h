@@ -67,8 +67,17 @@ void ui_schedule_changed(void);
 /** @brief 日程列表滚动一行/一页（KEY 双击 +1、BOOT 双击 -1），内部取 LVGL 锁。 */
 void ui_schedule_scroll(int delta);
 
-/** @brief 日历展开/收起（BOOT 长按），内部取 LVGL 锁。 */
+/** @brief 日历/待办/日程三态切换（BOOT 长按），内部取 LVGL 锁。 */
 void ui_schedule_calendar_toggle(void);
+
+/** @brief 直接设置右栏视图模式（0=日程，1=云端待办，2=月历），内部取 LVGL 锁。 */
+void ui_schedule_set_mode(int mode);
+
+/** @brief 查询当前右栏视图模式（0=日程，1=云端待办，2=月历）。 */
+int ui_schedule_get_mode(void);
+
+/** @brief 供 utodo_client 等模块通知右栏待办/日程有新数据。 */
+void ui_schedule_mark_dirty(void);
 
 /** @brief 立刻按当前状态重绘一遍（按键改状态后调用，不用等 1Hz 定时器）。 */
 void ui_refresh_now(void);

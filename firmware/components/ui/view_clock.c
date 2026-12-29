@@ -1,8 +1,12 @@
 /**
  * @file view_clock.c
- * @brief 左上区实现（方案 A，232x92）：
- *        左半：40px 大时钟 + 12px 日期/星期副行（有气象预警时原位切为反色预警胶囊）
- *        右半：22x22 轮廓天气图标 + 18px 温度 + 城市 + 天气风力 + 温差 & [水滴]湿度%
+ * @brief 左上区实现（232x92）：
+ *        左半：46px 大时钟 + 12px 日期/星期副行 + 气象预警反色胶囊三行同屏
+ *        右半（方案 B 刻度条风）：
+ *          · 顶行：22x22 天气图标 + 18px 实况温度 + 城市名
+ *          · 中行：天气状况 · 风力（12px/11px 自适应）
+ *          · 刻度行：今日最低温 [━━●━━] 今日最高温（圆点指示当前温度位置）
+ *          · 底行：左 [水滴]湿度% + 右 体感温度
  */
 
 #include "view_clock.h"
@@ -26,9 +30,16 @@ typedef struct {
     lv_obj_t *lbl_now;
     lv_obj_t *lbl_city;
     lv_obj_t *lbl_now_txt;
-    lv_obj_t *lbl_range;      /* "15~24°" */
-    lv_obj_t *img_humid;      /* 16x16 水滴图标（替代“湿”字） */
-    lv_obj_t *lbl_hum;        /* "70%" */
+
+    lv_obj_t *lbl_tmin;       /* 今日最低温 "8°" */
+    lv_obj_t *lbl_tmax;       /* 今日最高温 "14°" */
+    lv_obj_t *wx_bar_bg;      /* 温差刻度槽（4px 高，1px 描边） */
+    lv_obj_t *wx_bar_fill;    /* 当前温度已达刻度段 */
+    lv_obj_t *wx_bar_dot;     /* 当前温度 6x6 实心圆点 */
+
+    lv_obj_t *img_humid;      /* 16x16 水滴图标 */
+    lv_obj_t *lbl_hum;        /* "55%" */
+    lv_obj_t *lbl_feels;      /* "体感10°" */
 } clock_view_t;
 
 static clock_view_t s_v;
@@ -41,10 +52,15 @@ static const lv_font_t *s_cache_alert_font = NULL;
 static int s_alert_layout_mode = -1; /* -1: unset, 0: normal(无预警), 1: coexist(时钟上移+日期+预警三行同屏) */
 static char s_cache_now[24] = {0};
 static char s_cache_now_txt[48] = {0};
+static const lv_font_t *s_cache_city_font = NULL;
 static const lv_font_t *s_cache_wx_txt_font = NULL;
-static char s_cache_range[20] = {0};
+static const lv_font_t *s_cache_bar_font = NULL;
+static const lv_font_t *s_cache_feels_font = NULL;
+static char s_cache_tmin[12] = {0};
+static char s_cache_tmax[12] = {0};
 static char s_cache_hum[12] = {0};
-static const lv_font_t *s_cache_sub_font = NULL;
+static char s_cache_feels[20] = {0};
+static bool s_has_range_bar = false;
 static const lv_image_dsc_t *s_cache_icon = NULL;
 
 static lv_timer_t *s_boot_timer;
@@ -85,10 +101,15 @@ void view_clock_create(lv_obj_t *parent)
     s_alert_layout_mode = -1;
     memset(s_cache_now, 0, sizeof(s_cache_now));
     memset(s_cache_now_txt, 0, sizeof(s_cache_now_txt));
+    s_cache_city_font = NULL;
     s_cache_wx_txt_font = NULL;
-    memset(s_cache_range, 0, sizeof(s_cache_range));
+    s_cache_bar_font = NULL;
+    s_cache_feels_font = NULL;
+    memset(s_cache_tmin, 0, sizeof(s_cache_tmin));
+    memset(s_cache_tmax, 0, sizeof(s_cache_tmax));
     memset(s_cache_hum, 0, sizeof(s_cache_hum));
-    s_cache_sub_font = NULL;
+    memset(s_cache_feels, 0, sizeof(s_cache_feels));
+    s_has_range_bar = false;
     s_cache_icon = NULL;
 
     /* ---- 左侧：46px 大时钟（-2px 字距紧凑饱满）+ 日期副行 / 预警胶囊 -- */
@@ -119,37 +140,79 @@ void view_clock_create(lv_obj_t *parent)
     /* ---- 竖向分栏线 ---------------------------------------------------- */
     ui_create_vline(parent, CLOCK_SPLIT_X, 9, P_CLOCK_H - 20, UI_LINE_SOFT);
 
-    /* ---- 右侧：图标 + 温度 + 城市 / 天气风力 / 温差 + [水滴]湿度% ------ */
+    /* ---- 右侧（方案 B）：图标+温度+城市 / 天气·风 / 温差刻度条 / 湿度+体感 -- */
     s_v.img_wx = ui_create_icon(parent, &w_cloudy, UI_TEXT);
     lv_obj_set_pos(s_v.img_wx, CLOCK_WX_ICON_X, CLOCK_WX_ICON_Y);
     lv_obj_set_size(s_v.img_wx, 22, 22);
 
     s_v.lbl_now = ui_create_label(parent, "--", UI_FONT_LARGE, UI_TEXT);
     lv_obj_set_pos(s_v.lbl_now, CLOCK_TEMP_X, CLOCK_TEMP_Y - 5);
-    lv_obj_set_width(s_v.lbl_now, 46);
+    lv_obj_set_width(s_v.lbl_now, 44);
 
-    s_v.lbl_city = ui_create_label(parent, "", UI_FONT_SMALL, UI_TEXT);
-    lv_obj_set_pos(s_v.lbl_city, CLOCK_CITY_X, CLOCK_CITY_Y - 3);
+    s_v.lbl_city = ui_create_label(parent, "", UI_FONT_BODY, UI_TEXT);
+    lv_obj_set_pos(s_v.lbl_city, CLOCK_CITY_X, CLOCK_CITY_Y - 4);
     lv_obj_set_width(s_v.lbl_city, CLOCK_CITY_W);
     lv_obj_set_style_text_align(s_v.lbl_city, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
     lv_label_set_long_mode(s_v.lbl_city, LV_LABEL_LONG_DOT);
 
     s_v.lbl_now_txt = ui_create_label(parent, "", UI_FONT_BODY, UI_TEXT);
-    lv_obj_set_pos(s_v.lbl_now_txt, CLOCK_WX_X, CLOCK_WX_TXT_Y - 2);
-    lv_obj_set_width(s_v.lbl_now_txt, CLOCK_WX_W);
-    lv_obj_set_style_text_align(s_v.lbl_now_txt, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
+    lv_obj_set_pos(s_v.lbl_now_txt, CLOCK_WX_X + 1, CLOCK_WX_TXT_Y - 3);
+    lv_obj_set_width(s_v.lbl_now_txt, CLOCK_WX_W - 1);
+    lv_obj_set_style_text_align(s_v.lbl_now_txt, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
     lv_label_set_long_mode(s_v.lbl_now_txt, LV_LABEL_LONG_DOT);
 
-    s_v.lbl_range = ui_create_label(parent, "", UI_FONT_BODY, UI_TEXT);
-    lv_obj_set_pos(s_v.lbl_range, CLOCK_WX_X, CLOCK_WX_SUB_Y - 3);
+    /* 今日气温刻度条：12px 最低温 [━━●━━] 最高温 */
+    s_v.lbl_tmin = ui_create_label(parent, "", UI_FONT_SMALL, UI_TEXT);
+    lv_obj_set_pos(s_v.lbl_tmin, CLOCK_WX_X + 1, CLOCK_WX_BAR_Y - 1);
+    lv_obj_add_flag(s_v.lbl_tmin, LV_OBJ_FLAG_HIDDEN);
 
+    s_v.lbl_tmax = ui_create_label(parent, "", UI_FONT_SMALL, UI_TEXT);
+    lv_obj_set_pos(s_v.lbl_tmax, CLOCK_WX_X + CLOCK_WX_W - 22, CLOCK_WX_BAR_Y - 1);
+    lv_obj_add_flag(s_v.lbl_tmax, LV_OBJ_FLAG_HIDDEN);
+
+    s_v.wx_bar_bg = ui_create_panel(parent);
+    lv_obj_set_pos(s_v.wx_bar_bg, CLOCK_WX_X + 18, CLOCK_WX_BAR_Y + 5);
+    lv_obj_set_size(s_v.wx_bar_bg, 48, 4);
+    lv_obj_set_style_radius(s_v.wx_bar_bg, 2, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_v.wx_bar_bg, UI_BG, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_v.wx_bar_bg, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(s_v.wx_bar_bg, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(s_v.wx_bar_bg, UI_LINE, LV_PART_MAIN);
+    lv_obj_add_flag(s_v.wx_bar_bg, LV_OBJ_FLAG_HIDDEN);
+
+    s_v.wx_bar_fill = ui_create_panel(parent);
+    lv_obj_set_pos(s_v.wx_bar_fill, CLOCK_WX_X + 19, CLOCK_WX_BAR_Y + 6);
+    lv_obj_set_size(s_v.wx_bar_fill, 10, 2);
+    lv_obj_set_style_radius(s_v.wx_bar_fill, 1, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_v.wx_bar_fill, UI_INVERT_BG, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_v.wx_bar_fill, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(s_v.wx_bar_fill, 0, LV_PART_MAIN);
+    lv_obj_add_flag(s_v.wx_bar_fill, LV_OBJ_FLAG_HIDDEN);
+
+    s_v.wx_bar_dot = ui_create_panel(parent);
+    lv_obj_set_pos(s_v.wx_bar_dot, CLOCK_WX_X + 26, CLOCK_WX_BAR_Y + 4);
+    lv_obj_set_size(s_v.wx_bar_dot, 6, 6);
+    lv_obj_set_style_radius(s_v.wx_bar_dot, 3, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_v.wx_bar_dot, UI_INVERT_BG, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_v.wx_bar_dot, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(s_v.wx_bar_dot, 0, LV_PART_MAIN);
+    lv_obj_add_flag(s_v.wx_bar_dot, LV_OBJ_FLAG_HIDDEN);
+
+    /* 底行：左 [水滴]14px 湿度% + 右 12px 体感温度 */
     s_v.img_humid = ui_create_icon(parent, &icon_humid, UI_TEXT);
     lv_obj_set_size(s_v.img_humid, 16, 16);
-    lv_obj_set_pos(s_v.img_humid, CLOCK_WX_X + CLOCK_WX_W - 36, CLOCK_WX_SUB_Y - 1);
+    lv_obj_set_pos(s_v.img_humid, CLOCK_WX_X - 1, CLOCK_WX_SUB_Y + 1);
     lv_obj_add_flag(s_v.img_humid, LV_OBJ_FLAG_HIDDEN);
 
     s_v.lbl_hum = ui_create_label(parent, "", UI_FONT_BODY, UI_TEXT);
-    lv_obj_set_pos(s_v.lbl_hum, CLOCK_WX_X + CLOCK_WX_W - 22, CLOCK_WX_SUB_Y - 3);
+    lv_obj_set_pos(s_v.lbl_hum, CLOCK_WX_X + 13, CLOCK_WX_SUB_Y - 2);
+    lv_obj_set_width(s_v.lbl_hum, 34);
+
+    s_v.lbl_feels = ui_create_label(parent, "", UI_FONT_SMALL, UI_TEXT);
+    lv_obj_set_pos(s_v.lbl_feels, CLOCK_WX_X + 36, CLOCK_WX_SUB_Y);
+    lv_obj_set_width(s_v.lbl_feels, CLOCK_WX_W - 36);
+    lv_obj_set_style_text_align(s_v.lbl_feels, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
+    lv_label_set_long_mode(s_v.lbl_feels, LV_LABEL_LONG_DOT);
 }
 
 void view_clock_set_seconds_enabled(bool enabled)
@@ -190,14 +253,22 @@ static char boot_digit(int slot, uint32_t ms)
 
 static void boot_anim_show_extras(bool show)
 {
-    lv_obj_t *objs[] = { s_v.img_wx, s_v.lbl_now, s_v.lbl_city, s_v.lbl_now_txt,
-                         s_v.lbl_range, s_v.img_humid, s_v.lbl_hum };
+    lv_obj_t *objs[] = {
+        s_v.img_wx, s_v.lbl_now, s_v.lbl_city, s_v.lbl_now_txt,
+        s_v.lbl_tmin, s_v.lbl_tmax, s_v.wx_bar_bg, s_v.wx_bar_fill, s_v.wx_bar_dot,
+        s_v.img_humid, s_v.lbl_hum, s_v.lbl_feels
+    };
     for (size_t i = 0; i < sizeof(objs) / sizeof(objs[0]); i++) {
         if (objs[i] == NULL) {
             continue;
         }
         if (show) {
             if (objs[i] == s_v.img_humid && s_cache_hum[0] == '\0') {
+                continue;
+            }
+            if ((objs[i] == s_v.lbl_tmin || objs[i] == s_v.lbl_tmax ||
+                 objs[i] == s_v.wx_bar_bg || objs[i] == s_v.wx_bar_fill ||
+                 objs[i] == s_v.wx_bar_dot) && !s_has_range_bar) {
                 continue;
             }
             lv_obj_remove_flag(objs[i], LV_OBJ_FLAG_HIDDEN);
@@ -419,10 +490,15 @@ void view_clock_update(const app_snapshot_t *snap, bool force)
         s_alert_layout_mode = -1;
         memset(s_cache_now, 0, sizeof(s_cache_now));
         memset(s_cache_now_txt, 0, sizeof(s_cache_now_txt));
+        s_cache_city_font = NULL;
         s_cache_wx_txt_font = NULL;
-        memset(s_cache_range, 0, sizeof(s_cache_range));
+        s_cache_bar_font = NULL;
+        s_cache_feels_font = NULL;
+        memset(s_cache_tmin, 0, sizeof(s_cache_tmin));
+        memset(s_cache_tmax, 0, sizeof(s_cache_tmax));
         memset(s_cache_hum, 0, sizeof(s_cache_hum));
-        s_cache_sub_font = NULL;
+        memset(s_cache_feels, 0, sizeof(s_cache_feels));
+        s_has_range_bar = false;
         s_cache_icon = NULL;
     }
 
@@ -470,7 +546,19 @@ void view_clock_update(const app_snapshot_t *snap, bool force)
         lv_obj_set_style_text_font(s_v.lbl_now, want, LV_PART_MAIN);
     }
 
-    /* ---- 天气风力行 ---------------------------------------------------- */
+    /* 城市名：与实况温度不碰撞时用 14px，否则降 12px */
+    const int temp_w = text_width_px(want, s_cache_now);
+    const int city14_w = text_width_px(UI_FONT_BODY, s_cache_city);
+    const lv_font_t *city_font = (CLOCK_TEMP_X + temp_w + 4 + city14_w <= CLOCK_WX_X + CLOCK_WX_W)
+                                     ? UI_FONT_BODY
+                                     : UI_FONT_SMALL;
+    if (s_cache_city_font != city_font) {
+        s_cache_city_font = city_font;
+        lv_obj_set_style_text_font(s_v.lbl_city, city_font, LV_PART_MAIN);
+        lv_obj_set_y(s_v.lbl_city, (city_font == UI_FONT_BODY) ? (CLOCK_CITY_Y - 4) : (CLOCK_CITY_Y - 2));
+    }
+
+    /* ---- 天气·风力行（14px 优先，超宽降 12px / 11px） ------------------ */
     char wx_txt[48] = "";
     const int humidity = snap->weather.now.valid
                              ? (snap->weather.now.humidity < 0
@@ -482,7 +570,7 @@ void view_clock_update(const app_snapshot_t *snap, bool force)
                            ? snap->weather.days[0].wind_scale
                            : snap->weather.now.wind_scale;
         if (ws > 0) {
-            snprintf(wx_txt, sizeof(wx_txt), "%s %d级", snap->weather.now.text, ws);
+            snprintf(wx_txt, sizeof(wx_txt), "%s·%d级", snap->weather.now.text, ws);
         } else {
             (void)strlcpy(wx_txt, snap->weather.now.text, sizeof(wx_txt));
         }
@@ -491,71 +579,137 @@ void view_clock_update(const app_snapshot_t *snap, bool force)
     } else if (snap->net.wifi_state != NET_STATE_CONNECTED) {
         (void)strlcpy(wx_txt, "等待网络", sizeof(wx_txt));
     }
-    const lv_font_t *wx_font = (text_width_px(UI_FONT_BODY, wx_txt) <= CLOCK_WX_W)
-                                   ? UI_FONT_BODY
-                                   : UI_FONT_SMALL;
+    const lv_font_t *wx_font = UI_FONT_BODY;
+    if (text_width_px(UI_FONT_BODY, wx_txt) <= (CLOCK_WX_W - 1)) {
+        wx_font = UI_FONT_BODY;
+    } else if (text_width_px(UI_FONT_SMALL, wx_txt) <= (CLOCK_WX_W - 1)) {
+        wx_font = UI_FONT_SMALL;
+    } else {
+        wx_font = UI_FONT_TINY;
+    }
     if (s_cache_wx_txt_font != wx_font) {
         s_cache_wx_txt_font = wx_font;
         lv_obj_set_style_text_font(s_v.lbl_now_txt, wx_font, LV_PART_MAIN);
-        lv_obj_set_y(s_v.lbl_now_txt, (wx_font == UI_FONT_BODY) ? (CLOCK_WX_TXT_Y - 2) : (CLOCK_WX_TXT_Y - 1));
+        const lv_coord_t wy = (wx_font == UI_FONT_BODY) ? (CLOCK_WX_TXT_Y - 3)
+                            : ((wx_font == UI_FONT_SMALL) ? (CLOCK_WX_TXT_Y - 1) : CLOCK_WX_TXT_Y);
+        lv_obj_set_y(s_v.lbl_now_txt, wy);
     }
     set_label_cached(s_v.lbl_now_txt, s_cache_now_txt, sizeof(s_cache_now_txt), wx_txt);
 
-    /* ---- 温差 + [水滴图标]湿度%（优先 14px，超宽整体降 12px 保证基线对齐） */
-    char range[20] = "";
-    char hum[12] = "";
+    /* ---- 今日气温刻度条：12px 最低温 [━━●━━] 最高温（过窄自动降 11px） --- */
+    const lv_coord_t right_edge = CLOCK_WX_X + CLOCK_WX_W;
     if (snap->weather.day_count > 0) {
         const weather_day_t *d = &snap->weather.days[0];
         const int tmax = snap->prefs.celsius ? d->temp_max : (int)(d->temp_max * 9 / 5 + 32);
         const int tmin = snap->prefs.celsius ? d->temp_min : (int)(d->temp_min * 9 / 5 + 32);
-        snprintf(range, sizeof(range), "%d~%d°", tmin, tmax);
+        const int cur_t = snap->weather.now.valid
+                              ? (snap->prefs.celsius ? snap->weather.now.temp
+                                                     : (int)(snap->weather.now.temp * 9 / 5 + 32))
+                              : ((tmin + tmax) / 2);
+
+        char tmin_s[12], tmax_s[12];
+        snprintf(tmin_s, sizeof(tmin_s), "%d°", tmin);
+        snprintf(tmax_s, sizeof(tmax_s), "%d°", tmax);
+        set_label_cached(s_v.lbl_tmin, s_cache_tmin, sizeof(s_cache_tmin), tmin_s);
+        set_label_cached(s_v.lbl_tmax, s_cache_tmax, sizeof(s_cache_tmax), tmax_s);
+
+        const lv_coord_t tmin12 = (lv_coord_t)text_width_px(UI_FONT_SMALL, s_cache_tmin);
+        const lv_coord_t tmax12 = (lv_coord_t)text_width_px(UI_FONT_SMALL, s_cache_tmax);
+        const lv_font_t *bar_font = ((CLOCK_WX_W - 1 - tmin12 - tmax12 - 6) >= 24)
+                                        ? UI_FONT_SMALL
+                                        : UI_FONT_TINY;
+        if (s_cache_bar_font != bar_font) {
+            s_cache_bar_font = bar_font;
+            lv_obj_set_style_text_font(s_v.lbl_tmin, bar_font, LV_PART_MAIN);
+            lv_obj_set_style_text_font(s_v.lbl_tmax, bar_font, LV_PART_MAIN);
+        }
+
+        const lv_coord_t tmin_w = (bar_font == UI_FONT_SMALL) ? tmin12 : (lv_coord_t)text_width_px(UI_FONT_TINY, s_cache_tmin);
+        const lv_coord_t tmax_w = (bar_font == UI_FONT_SMALL) ? tmax12 : (lv_coord_t)text_width_px(UI_FONT_TINY, s_cache_tmax);
+        const lv_coord_t min_x = CLOCK_WX_X + 1;
+        const lv_coord_t max_x = right_edge - tmax_w;
+        const lv_coord_t bar_lbl_y = (bar_font == UI_FONT_SMALL) ? (CLOCK_WX_BAR_Y - 1) : CLOCK_WX_BAR_Y;
+        lv_obj_set_pos(s_v.lbl_tmin, min_x, bar_lbl_y);
+        lv_obj_set_width(s_v.lbl_tmin, tmin_w + 2);
+        lv_obj_set_pos(s_v.lbl_tmax, max_x, bar_lbl_y);
+        lv_obj_set_width(s_v.lbl_tmax, tmax_w + 2);
+
+        const lv_coord_t bar_x0 = min_x + tmin_w + 3;
+        const lv_coord_t bar_x1 = max_x - 3;
+        lv_coord_t bar_w = bar_x1 - bar_x0;
+        if (bar_w < 14) {
+            bar_w = 14;
+        }
+        int pct = 50;
+        if (tmax > tmin) {
+            pct = (cur_t - tmin) * 100 / (tmax - tmin);
+            if (pct < 0) pct = 0;
+            if (pct > 100) pct = 100;
+        }
+        const lv_coord_t inner_w = bar_w - 2;
+        lv_coord_t fill_w = (lv_coord_t)((inner_w * pct + 50) / 100);
+        if (fill_w < 2) fill_w = 2;
+        if (fill_w > inner_w) fill_w = inner_w;
+
+        lv_coord_t dot_x = bar_x0 + 1 + fill_w - 3;
+        if (dot_x < bar_x0) dot_x = bar_x0;
+        if (dot_x > bar_x0 + bar_w - 6) dot_x = bar_x0 + bar_w - 6;
+
+        lv_obj_set_pos(s_v.wx_bar_bg, bar_x0, CLOCK_WX_BAR_Y + 5);
+        lv_obj_set_size(s_v.wx_bar_bg, bar_w, 4);
+        lv_obj_set_pos(s_v.wx_bar_fill, bar_x0 + 1, CLOCK_WX_BAR_Y + 6);
+        lv_obj_set_size(s_v.wx_bar_fill, fill_w, 2);
+        lv_obj_set_pos(s_v.wx_bar_dot, dot_x, CLOCK_WX_BAR_Y + 4);
+
+        s_has_range_bar = true;
+        if (s_boot_timer == NULL) {
+            lv_obj_remove_flag(s_v.lbl_tmin, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(s_v.lbl_tmax, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(s_v.wx_bar_bg, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(s_v.wx_bar_fill, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(s_v.wx_bar_dot, LV_OBJ_FLAG_HIDDEN);
+        }
+    } else {
+        s_has_range_bar = false;
+        lv_obj_add_flag(s_v.lbl_tmin, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_v.lbl_tmax, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_v.wx_bar_bg, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_v.wx_bar_fill, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_v.wx_bar_dot, LV_OBJ_FLAG_HIDDEN);
     }
+
+    /* ---- 底行：左 [水滴]14px 湿度% + 右 12px 体感温度（超宽降 11px） ---- */
+    char hum[12] = "";
+    char feels[20] = "";
     if (humidity >= 0) {
         snprintf(hum, sizeof(hum), "%d%%", humidity);
     }
-    set_label_cached(s_v.lbl_range, s_cache_range, sizeof(s_cache_range), range);
+    if (snap->weather.now.valid) {
+        const int fl = snap->prefs.celsius ? snap->weather.now.feels_like
+                                           : (int)(snap->weather.now.feels_like * 9 / 5 + 32);
+        snprintf(feels, sizeof(feels), "体感%d°", fl);
+    }
     set_label_cached(s_v.lbl_hum, s_cache_hum, sizeof(s_cache_hum), hum);
+    set_label_cached(s_v.lbl_feels, s_cache_feels, sizeof(s_cache_feels), feels);
 
-    const lv_coord_t r14 = (lv_coord_t)text_width_px(UI_FONT_BODY, s_cache_range);
-    const lv_coord_t h14 = (lv_coord_t)text_width_px(UI_FONT_BODY, s_cache_hum);
-    const lv_coord_t need14 = r14 + (h14 > 0 ? (11 + h14) : 0);
-    const lv_font_t *sub_font = (need14 <= CLOCK_WX_W) ? UI_FONT_BODY : UI_FONT_SMALL;
-    if (s_cache_sub_font != sub_font) {
-        s_cache_sub_font = sub_font;
-        lv_obj_set_style_text_font(s_v.lbl_range, sub_font, LV_PART_MAIN);
-        lv_obj_set_style_text_font(s_v.lbl_hum, sub_font, LV_PART_MAIN);
+    const int hum_w = text_width_px(UI_FONT_BODY, s_cache_hum);
+    const int feels12_w = text_width_px(UI_FONT_SMALL, s_cache_feels);
+    const lv_font_t *feels_font = (13 + hum_w + 4 + feels12_w <= CLOCK_WX_W)
+                                      ? UI_FONT_SMALL
+                                      : UI_FONT_TINY;
+    if (s_cache_feels_font != feels_font) {
+        s_cache_feels_font = feels_font;
+        lv_obj_set_style_text_font(s_v.lbl_feels, feels_font, LV_PART_MAIN);
+        lv_obj_set_y(s_v.lbl_feels, (feels_font == UI_FONT_SMALL) ? CLOCK_WX_SUB_Y : (CLOCK_WX_SUB_Y + 1));
     }
 
-    const lv_coord_t right_edge = CLOCK_WX_X + CLOCK_WX_W;
-    const lv_coord_t range_w = (sub_font == UI_FONT_BODY) ? r14 : (lv_coord_t)text_width_px(UI_FONT_SMALL, s_cache_range);
-    const lv_coord_t hum_w = (sub_font == UI_FONT_BODY) ? h14 : (lv_coord_t)text_width_px(UI_FONT_SMALL, s_cache_hum);
-    const lv_coord_t sub_y = (sub_font == UI_FONT_BODY) ? (CLOCK_WX_SUB_Y - 3) : (CLOCK_WX_SUB_Y - 2);
-
-    if (hum_w > 0) {
-        const lv_coord_t hum_x = right_edge - hum_w;
-        /* icon_humid 墨迹在列 3..12，右缘落于 hum_x - 1 */
-        const lv_coord_t drop_x = hum_x - 13;
-        lv_obj_set_pos(s_v.lbl_hum, hum_x, sub_y);
-        lv_obj_set_width(s_v.lbl_hum, hum_w + 2);
-        lv_obj_set_pos(s_v.img_humid, drop_x, CLOCK_WX_SUB_Y - 1);
+    if (hum[0] != '\0') {
         if (s_boot_timer == NULL) {
             lv_obj_remove_flag(s_v.img_humid, LV_OBJ_FLAG_HIDDEN);
             lv_obj_remove_flag(s_v.lbl_hum, LV_OBJ_FLAG_HIDDEN);
         }
-        if (range_w > 0) {
-            lv_coord_t rx = (drop_x + 3) - 2 - range_w;
-            if (rx < CLOCK_WX_X) {
-                rx = CLOCK_WX_X;
-            }
-            lv_obj_set_pos(s_v.lbl_range, rx, sub_y);
-            lv_obj_set_width(s_v.lbl_range, range_w + 2);
-        }
     } else {
         lv_obj_add_flag(s_v.img_humid, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_v.lbl_hum, LV_OBJ_FLAG_HIDDEN);
-        if (range_w > 0) {
-            lv_obj_set_pos(s_v.lbl_range, right_edge - range_w, sub_y);
-            lv_obj_set_width(s_v.lbl_range, range_w + 2);
-        }
     }
 }

@@ -17,6 +17,7 @@ public sealed class SettingsServiceTests
             {
                 Name = "实验室设备",
                 HttpUrl = "http://192.168.3.19/",
+                SelectedView = "resources",
                 AdminToken = "admin-secret",
                 WeatherKey = "weather-secret",
                 DeviceKimiKey = "kimi-secret"
@@ -39,6 +40,7 @@ public sealed class SettingsServiceTests
 
             var loaded = new SettingsService(path).Load();
             Assert.Equal("实验室设备", loaded.DeviceProfiles[0].Name);
+            Assert.Equal("resources", loaded.DeviceProfiles[0].SelectedView);
             Assert.Equal(profile.Id, loaded.ActiveDeviceProfileId);
             Assert.Equal("admin-secret", loaded.DeviceProfiles[0].AdminToken);
             Assert.Equal("weather-secret", loaded.DeviceProfiles[0].WeatherKey);

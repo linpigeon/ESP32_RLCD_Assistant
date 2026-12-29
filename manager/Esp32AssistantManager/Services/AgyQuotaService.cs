@@ -26,6 +26,13 @@ public sealed record AgyQuotaSnapshot(
 /// </summary>
 public sealed class AgyQuotaService : IDisposable
 {
+    private static readonly IReadOnlyDictionary<string, string> AgyQueryEnvironment =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            // 官方禁用 agy 自动更新检查（每 15 分钟会拉起后台更新子/孙进程导致 Windows Terminal 闪窗）
+            ["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+        };
+
     private readonly string _dataDir;
     private readonly string _statusFilePath;
     private readonly string _bridgeScriptPath;
@@ -171,7 +178,7 @@ public sealed class AgyQuotaService : IDisposable
             root = new JsonObject();
         }
 
-        var command = $"powershell -NoProfile -ExecutionPolicy Bypass -File \"{_bridgeScriptPath}\"";
+        var command = $"powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{_bridgeScriptPath}\"";
         root["statusLine"] = new JsonObject
         {
             ["type"] = "command",
@@ -199,26 +206,32 @@ public sealed class AgyQuotaService : IDisposable
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
+        Directory.CreateDirectory(_dataDir);
 
-        var psi = new ProcessStartInfo
-        {
-            FileName = exe,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8
-        };
-        psi.ArgumentList.Add("-p");
-        psi.ArgumentList.Add("/usage");
-        psi.ArgumentList.Add("--output-format");
-        psi.ArgumentList.Add("json");
-
-        Process process;
+        HiddenProcessResult runResult;
         try
         {
-            process = Process.Start(psi) ?? throw new QuotaServiceException("无法启动官方 agy CLI 进程。");
+            // 优先使用官方轻量子命令 `agy usage --json`（不启动完整对话会话与工作区 Hook/MCP），
+            // 并以 DETACHED_PROCESS + 隐藏桌面 + AGY_CLI_DISABLE_AUTO_UPDATE=true 运行，
+            // 避免 conhost.exe 与 15 分钟自动更新子进程触发终端闪窗。
+            runResult = await HiddenProcessRunner.RunAsync(
+                exe,
+                ["usage", "--json"],
+                timeoutCts.Token,
+                workingDirectory: _dataDir,
+                detachedProcess: true,
+                environmentOverrides: AgyQueryEnvironment).ConfigureAwait(false);
+
+            if (runResult.ExitCode != 0 && LooksLikeUnsupportedUsageSubcommand(runResult))
+            {
+                runResult = await HiddenProcessRunner.RunAsync(
+                    exe,
+                    ["-p", "/usage", "--output-format", "json"],
+                    timeoutCts.Token,
+                    workingDirectory: _dataDir,
+                    detachedProcess: true,
+                    environmentOverrides: AgyQueryEnvironment).ConfigureAwait(false);
+            }
         }
         catch (Win32Exception exception)
         {
@@ -226,49 +239,38 @@ public sealed class AgyQuotaService : IDisposable
                 $"本机未找到官方 agy CLI（{exe}）。请先安装 Google Antigravity CLI，或使用 statusLine 桥接文件。",
                 exception);
         }
-
-        using (process)
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
-            var stdoutTask = process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
-            var stderrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
-            try
-            {
-                await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
-            {
-                try { process.Kill(entireProcessTree: true); } catch { }
-                throw new QuotaServiceException("调用官方 agy /usage 超时（15 秒）。", exception);
-            }
-
-            var stdout = await stdoutTask.ConfigureAwait(false);
-            var stderr = await stderrTask.ConfigureAwait(false);
-            if (process.ExitCode != 0)
-            {
-                var detail = string.IsNullOrWhiteSpace(stderr) ? stdout : stderr;
-                detail = detail.ReplaceLineEndings(" ").Trim();
-                throw new QuotaServiceException(
-                    $"官方 agy /usage 返回退出码 {process.ExitCode}：{detail[..Math.Min(detail.Length, 180)]}");
-            }
-
-            var now = DateTimeOffset.Now;
-            var snapshot = ParseAgyJson(stdout, now, "AGY /usage")
-                ?? throw new QuotaServiceException("未在 agy /usage 输出中解析到 Gemini 配额字段。");
-
-            try
-            {
-                Directory.CreateDirectory(_dataDir);
-                var tmp = _statusFilePath + ".tmp";
-                File.WriteAllText(tmp, stdout, new UTF8Encoding(false));
-                File.Move(tmp, _statusFilePath, overwrite: true);
-            }
-            catch
-            {
-                // 缓存写入失败不影响本次结果
-            }
-
-            return snapshot;
+            throw new QuotaServiceException("调用官方 agy usage 超时（15 秒）。", exception);
         }
+
+        var stdout = runResult.StandardOutput;
+        var stderr = runResult.StandardError;
+        if (runResult.ExitCode != 0)
+        {
+            var detail = string.IsNullOrWhiteSpace(stderr) ? stdout : stderr;
+            detail = detail.ReplaceLineEndings(" ").Trim();
+            throw new QuotaServiceException(
+                $"官方 agy /usage 返回退出码 {runResult.ExitCode}：{detail[..Math.Min(detail.Length, 180)]}");
+        }
+
+        var now = DateTimeOffset.Now;
+        var snapshot = ParseAgyJson(stdout, now, "AGY /usage")
+            ?? throw new QuotaServiceException("未在 agy /usage 输出中解析到 Gemini 配额字段。");
+
+        try
+        {
+            Directory.CreateDirectory(_dataDir);
+            var tmp = _statusFilePath + ".tmp";
+            File.WriteAllText(tmp, stdout, new UTF8Encoding(false));
+            File.Move(tmp, _statusFilePath, overwrite: true);
+        }
+        catch
+        {
+            // 缓存写入失败不影响本次结果
+        }
+
+        return snapshot;
     }
 
     public static AgyQuotaSnapshot? ParseAgyJson(string rawJson, DateTimeOffset referenceTime, string source = "AGY")
@@ -386,6 +388,14 @@ public sealed class AgyQuotaService : IDisposable
 
         var defaultPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy", "bin", "agy.exe");
         return File.Exists(defaultPath) ? defaultPath : raw;
+    }
+
+    private static bool LooksLikeUnsupportedUsageSubcommand(HiddenProcessResult result)
+    {
+        var combined = $"{result.StandardError} {result.StandardOutput}";
+        return combined.Contains("unknown command", StringComparison.OrdinalIgnoreCase) ||
+               combined.Contains("unknown flag", StringComparison.OrdinalIgnoreCase) ||
+               combined.Contains("flag provided but not defined", StringComparison.OrdinalIgnoreCase);
     }
 
     private static void ExtractGroupsContainer(

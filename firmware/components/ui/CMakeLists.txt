@@ -8,6 +8,7 @@
 # ---------------------------------------------------------------------------
 
 set(UI_SRCS
+    "avatar_voice.c"
     "icons_map.c"
     "ui.c"
     "ui_boot_progress.c"

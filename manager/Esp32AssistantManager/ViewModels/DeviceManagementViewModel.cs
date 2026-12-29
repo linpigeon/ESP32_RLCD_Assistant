@@ -81,6 +81,7 @@ public sealed partial class DeviceManagementViewModel : ObservableObject, IAsync
     private bool _isWeatherPingTesting;
     private bool _isMqttPingTesting;
     private bool _isNtpPingTesting;
+    private IReadOnlyList<DeviceTask> _latestTasks = [];
 
     public DeviceManagementViewModel(DeviceProfileSettings profile)
     {
@@ -137,6 +138,7 @@ public sealed partial class DeviceManagementViewModel : ObservableObject, IAsync
         TestAllServicesPingCommand = new AsyncRelayCommand(() => TestAllServicesPingCoreAsync(true), () => !IsAnyPingTesting);
         InitializeLogFeatures();
         InitializeCalendarFeatures();
+        InitializeCloudFeatures();
 
         _stateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _stateTimer.Tick += async (_, _) => await RefreshStateSafelyAsync();
@@ -351,6 +353,7 @@ public sealed partial class DeviceManagementViewModel : ObservableObject, IAsync
             ElectricityText = state.Electricity.Valid ? $"{state.Electricity.Balance:F2} 度 · 用量 {state.Electricity.Usage:F1} · {(state.Electricity.Low ? "余额不足" : "正常")}" : "等待电费数据";
             ScheduleText = $"今日 {state.Schedule.Today} · 明日 {state.Schedule.Tomorrow} · 共 {state.Schedule.Total} 条";
             TriggerScheduleCacheRefreshIfNeeded(ScheduleText);
+            UpdateUtodoStateFromSnapshot(state.Utodo);
             ServiceSummary = $"天气 {FormatService(state.Services.Weather)}  |  MQTT {FormatService(state.Services.Mqtt)}  |  NTP {FormatService(state.Services.Ntp)}";
             var core0 = state.TaskManager.Cores.ElementAtOrDefault(0)?.Percent ?? 0;
             var core1 = state.TaskManager.Cores.ElementAtOrDefault(1)?.Percent ?? 0;
@@ -358,7 +361,11 @@ public sealed partial class DeviceManagementViewModel : ObservableObject, IAsync
             var memory = state.TaskManager.Memory;
             MemorySummary = $"内部 RAM {memory.InternalFreeKb:F0}/{memory.InternalTotalKb:F0} KB · 最大块 {memory.InternalLargestKb:F0} KB · PSRAM {memory.PsramFreeKb:F0}/{memory.PsramTotalKb:F0} KB";
             OtaPartitionText = $"运行分区 {state.Ota.Running} · 下次写入 {state.Ota.Next}";
-            ReplaceCollection(Tasks, state.TaskManager.Tasks);
+            _latestTasks = state.TaskManager.Tasks;
+            if (_isLogPageActive || Tasks.Count == 0)
+            {
+                ReplaceCollection(Tasks, _latestTasks);
+            }
         }
         catch (Exception exception) when (exception is DeviceApiException or ArgumentException)
         {
@@ -440,6 +447,7 @@ public sealed partial class DeviceManagementViewModel : ObservableObject, IAsync
         OnPropertyChanged(nameof(MqttPasswordStatus));
         OnPropertyChanged(nameof(DeviceKimiKeyStatus));
         OnPropertyChanged(nameof(DeviceDeepSeekKeyStatus));
+        await LoadUtodoConfigCoreAsync();
     }
 
     private async Task RefreshQuotaAsync() => await RunExclusiveAsync(async () =>
@@ -721,6 +729,7 @@ public sealed partial class DeviceManagementViewModel : ObservableObject, IAsync
         StartOtaCommand?.RaiseCanExecuteChanged();
         RebootCommand?.RaiseCanExecuteChanged();
         TogglePowerLockCommand?.RaiseCanExecuteChanged();
+        RaiseCloudBusyChanged();
     }
 
     private static string FormatService(DeviceServiceStatus service) => !service.Attempted ? "未尝试" : service.Ok ? $"正常 {service.LatencyMs}ms" : $"异常 {service.Reason}";

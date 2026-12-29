@@ -123,10 +123,12 @@ menu "天气/时钟/日程助手 配置"
 
         config APP_ELEC_ENABLE
             bool "启用 MQTT 电费订阅"
-            default n
+            default y
             help
-                订阅电费推送服务，把账户余额显示在顶栏状态区。
-                配置自定义 MQTT broker 地址与主题 electricity/reminder 后启用。
+                订阅电费推送服务，把账户余额显示在左上角时钟区。
+
+                默认连的是 frp-pen.com:12065 上的公共 broker（发送端
+                EeletricityReminder 用的就是它），主题 electricity/reminder。
                 报文格式：
                   {"type":"electricity_report","timestamp":"...",
                    "rooms":[{"name":"...","balance":100,"usage":50,
@@ -138,7 +140,7 @@ menu "天气/时钟/日程助手 配置"
         config APP_ELEC_MQTT_HOST
             string "Broker 地址"
             depends on APP_ELEC_ENABLE
-            default ""
+            default "frp-pen.com"
             help
                 域名或点分 IP。设备通过 lwIP 的 DNS 解析（需要 Wi-Fi 已连上）。
 
@@ -146,7 +148,7 @@ menu "天气/时钟/日程助手 配置"
             int "Broker 端口"
             depends on APP_ELEC_ENABLE
             range 1 65535
-            default 1883
+            default 12065
 
         config APP_ELEC_MQTT_TOPIC
             string "订阅主题"

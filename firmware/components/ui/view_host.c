@@ -74,7 +74,7 @@ static lv_obj_t *s_loc_uptime;
 
 /* ---- 变更检测缓存 ------------------------------------------------------ */
 static char s_cache_top_title[12];
-static char s_cache_top_pool[16];
+static char s_cache_top_pool[24];
 static char s_cache_top_main_rst[24];
 static char s_cache_top_p1[12];
 static char s_cache_top_p2[12];
@@ -295,15 +295,18 @@ static void set_segmented_meter(bool valid, float percent)
     }
 }
 
-static void format_main_reset_label(char *out, size_t cap, int64_t reset_at)
+static void format_prefixed_reset(char *out, size_t cap, const char *prefix,
+                                  const char *fallback, int64_t reset_at)
 {
     char tok[16] = "";
     format_reset_token(tok, sizeof(tok), reset_at);
     if (tok[0] == '\0') {
-        out[0] = '\0';
+        (void)strlcpy(out, fallback ? fallback : "", cap);
         return;
     }
-    snprintf(out, cap, "%s后", tok);
+    /* 两位数天数（如 12d04h）省略中间空格，避免紧贴左侧 18px 粗体 "100%" */
+    const char *sep = (strlen(tok) >= 6) ? "" : " ";
+    snprintf(out, cap, "%s%s%s", prefix, sep, tok);
 }
 
 static void update_header_agent_badge(lv_obj_t *pill, lv_obj_t *lbl, int *style_cache,
@@ -530,14 +533,15 @@ void view_host_create(lv_obj_t *ai_parent, lv_obj_t *pc_parent)
     s_top_agent_lbl = ui_create_label(s_top_agent_pill, "离线", UI_FONT_TINY, UI_INVERT_TEXT);
     lv_obj_align(s_top_agent_lbl, LV_ALIGN_RIGHT_MID, -1, 0);
 
-    /* 主池英雄百分比（18px Bold） + 右侧池名 + 主池重置倒计时 */
+    /* 主池英雄百分比（18px Bold） + 右侧两行同时显示主池(周/月)与 5h 重置时间 */
     s_top_hero_pct = ui_create_label(ai_parent, "--%", UI_FONT_LARGE, UI_TEXT);
     lv_obj_set_pos(s_top_hero_pct, pad, 25);
 
-    s_top_pool_lbl = ui_create_label(ai_parent, "周额度", UI_FONT_SMALL, UI_TEXT);
-    lv_obj_set_pos(s_top_pool_lbl, 52, 24);
-    lv_obj_set_width(s_top_pool_lbl, 54);
+    s_top_pool_lbl = ui_create_label(ai_parent, "周额度", UI_FONT_TINY, UI_TEXT);
+    lv_obj_set_pos(s_top_pool_lbl, 50, 25);
+    lv_obj_set_width(s_top_pool_lbl, 56);
     lv_obj_set_style_text_align(s_top_pool_lbl, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
+    lv_label_set_long_mode(s_top_pool_lbl, LV_LABEL_LONG_CLIP);
 
     s_top_main_reset = ui_create_label(ai_parent, "", UI_FONT_TINY, UI_TEXT);
     lv_obj_set_pos(s_top_main_reset, 50, 37);
@@ -913,7 +917,8 @@ void view_host_update(const app_host_t *host, bool force)
         show_gemini = has_gemini;
     }
 
-    char main_rst[24] = "";
+    char pool_line[24] = "";
+    char sub_rst_line[24] = "";
     char buf[40];
 
     if (show_gemini) {
@@ -924,16 +929,24 @@ void view_host_update(const app_host_t *host, bool force)
         const bool g_any = g1_ok || g2_ok;
 
         const app_host_provider_t *gp1 = g1_ok ? &host->gemini : &host->gemini_5h;
-        if (g_any) {
-            format_main_reset_label(main_rst, sizeof(main_rst), gp1->reset_at);
+        if (g_dual) {
+            format_prefixed_reset(pool_line, sizeof(pool_line), "周", "周额度", host->gemini.reset_at);
+            format_prefixed_reset(sub_rst_line, sizeof(sub_rst_line), "5h", "", host->gemini_5h.reset_at);
+        } else if (g_any) {
+            const char *pfx = g1_ok ? "周" : "5h";
+            const char *fb  = g1_ok ? "周额度" : "5h额度";
+            format_prefixed_reset(pool_line, sizeof(pool_line), pfx, fb, gp1->reset_at);
+            sub_rst_line[0] = '\0';
+        } else {
+            (void)strlcpy(pool_line, "周额度", sizeof(pool_line));
+            sub_rst_line[0] = '\0';
         }
-        set_cached(s_top_main_reset, s_cache_top_main_rst, sizeof(s_cache_top_main_rst), main_rst);
+        set_cached(s_top_pool_lbl, s_cache_top_pool, sizeof(s_cache_top_pool), pool_line);
+        set_cached(s_top_main_reset, s_cache_top_main_rst, sizeof(s_cache_top_main_rst), sub_rst_line);
         update_header_agent_badge(s_top_agent_pill, s_top_agent_lbl, &s_top_agent_style,
                                   s_cache_top_agent, sizeof(s_cache_top_agent),
                                   fresh, host->gemini.agent_state, host, "gemini");
 
-        set_cached(s_top_pool_lbl, s_cache_top_pool, sizeof(s_cache_top_pool),
-                   (g_dual || !g_any) ? "周额度" : "主额度");
         set_segmented_meter(g_any && gp1->percent_valid, gp1->percent);
         if (g_any && gp1->percent_valid) {
             snprintf(buf, sizeof(buf), "%d%%", (int)(gp1->percent + 0.5f));
@@ -964,10 +977,17 @@ void view_host_update(const app_host_t *host, bool force)
         }
     } else {
         set_cached(s_top_title, s_cache_top_title, sizeof(s_cache_top_title), "Kimi");
+        const bool km_ok = provider_fresh && host->kimi.percent_valid;
+        const bool k5_ok = provider_fresh && host->kimi_5h.percent_valid;
         if (provider_fresh) {
-            format_main_reset_label(main_rst, sizeof(main_rst), host->kimi.reset_at);
+            format_prefixed_reset(pool_line, sizeof(pool_line), "月", "月额度", host->kimi.reset_at);
+            format_prefixed_reset(sub_rst_line, sizeof(sub_rst_line), "5h", "", host->kimi_5h.reset_at);
+        } else {
+            (void)strlcpy(pool_line, "月额度", sizeof(pool_line));
+            sub_rst_line[0] = '\0';
         }
-        set_cached(s_top_main_reset, s_cache_top_main_rst, sizeof(s_cache_top_main_rst), main_rst);
+        set_cached(s_top_pool_lbl, s_cache_top_pool, sizeof(s_cache_top_pool), pool_line);
+        set_cached(s_top_main_reset, s_cache_top_main_rst, sizeof(s_cache_top_main_rst), sub_rst_line);
         update_header_agent_badge(s_top_agent_pill, s_top_agent_lbl, &s_top_agent_style,
                                   s_cache_top_agent, sizeof(s_cache_top_agent),
                                   fresh, host->kimi.agent_state, host, "kimi");
@@ -980,8 +1000,6 @@ void view_host_update(const app_host_t *host, bool force)
             set_shown(s_top_pct_2, true);
             set_shown(s_top_sub, false);
         }
-        set_cached(s_top_pool_lbl, s_cache_top_pool, sizeof(s_cache_top_pool), "月额度");
-        const bool km_ok = provider_fresh && host->kimi.percent_valid;
         set_segmented_meter(km_ok, host->kimi.percent);
         if (km_ok) {
             snprintf(buf, sizeof(buf), "%d%%", (int)(host->kimi.percent + 0.5f));
@@ -990,7 +1008,6 @@ void view_host_update(const app_host_t *host, bool force)
         }
         set_cached(s_top_hero_pct, s_cache_top_p1, sizeof(s_cache_top_p1), buf);
 
-        const bool k5_ok = provider_fresh && host->kimi_5h.percent_valid;
         set_bar(s_top_bar_2, 2, k5_ok, host->kimi_5h.percent);
         if (k5_ok) {
             snprintf(buf, sizeof(buf), "%d%%", (int)(host->kimi_5h.percent + 0.5f));

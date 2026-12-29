@@ -306,10 +306,10 @@ def auth_route_coverage():
     entries = re.findall(
         r'\.uri\s*=\s*"([^"]+)".*?\.method\s*=\s*(HTTP_[A-Z]+).*?\.handler\s*=\s*(h_\w+)',
         table.group(1), re.S)
-    assert len(entries) == 38, "URI 数量应为 38，实际 %d" % len(entries)
+    assert len(entries) == 47, "URI 数量应为 47，实际 %d" % len(entries)
 
     public = {"h_index", "h_favicon", "h_state"}
-    read_only = {"h_config_get", "h_logs", "h_sched_get", "h_sd_info", "h_sd_log", "h_quota_get", "h_voice_config_get"}
+    read_only = {"h_config_get", "h_logs", "h_sched_get", "h_sd_info", "h_sd_log", "h_quota_get", "h_voice_config_get", "h_utodo_config_get", "h_proactive_config_get"}
     # 同一个 handler 同时服务安全读（GET）和写（POST）时用
     # web_auth_guard(req, req->method == HTTP_POST)：GET 不做跨站检查，
     # POST 一定做。这不算放宽：写方法仍然经过 Origin/Fetch-Site 校验。
@@ -737,8 +737,8 @@ def partitions_ascii_and_socket_budget():
     assert all(b < 128 for b in parts), "partitions.csv 必须保持纯 ASCII"
     defaults = read("sdkconfig.defaults")
     sdk = read("sdkconfig")
-    assert "CONFIG_LWIP_MAX_SOCKETS=12" in defaults
-    assert "CONFIG_LWIP_MAX_SOCKETS=12" in sdk
+    assert "CONFIG_LWIP_MAX_SOCKETS=16" in defaults
+    assert "CONFIG_LWIP_MAX_SOCKETS=16" in sdk
     assert "CONFIG_RLCD_SELFTEST=n" in defaults
     assert "# CONFIG_RLCD_SELFTEST is not set" in sdk
 

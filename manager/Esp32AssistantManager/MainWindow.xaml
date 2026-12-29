@@ -251,7 +251,7 @@
                         <TextBlock Text="设备" Style="{StaticResource NavSectionLabel}"/>
                         <RadioButton GroupName="Pages" Style="{StaticResource NavHome}" Command="{Binding NavigateCommand}" CommandParameter="home" Tag="&#xE80F;" Content="设备总览"/>
                         <RadioButton GroupName="Pages" Style="{StaticResource NavDevice}" Command="{Binding NavigateCommand}" CommandParameter="device" Tag="&#xE753;" Content="服务配置"/>
-                        <RadioButton GroupName="Pages" Style="{StaticResource NavSchedules}" Command="{Binding NavigateCommand}" CommandParameter="schedules" Tag="&#xE787;" Content="日程与日历"/>
+                        <RadioButton GroupName="Pages" Style="{StaticResource NavSchedules}" Command="{Binding NavigateCommand}" CommandParameter="schedules" Tag="&#xE895;" Content="云服务与日程"/>
                         <RadioButton GroupName="Pages" Style="{StaticResource NavStorage}" Command="{Binding NavigateCommand}" CommandParameter="storage" Tag="&#xE8B7;" Content="SD 存储文件"/>
                         <RadioButton GroupName="Pages" Style="{StaticResource NavDiagnostics}" Command="{Binding NavigateCommand}" CommandParameter="diagnostics" Tag="&#xE9D9;" Content="诊断与日志"/>
                         <RadioButton GroupName="Pages" Style="{StaticResource NavMaintenance}" Command="{Binding NavigateCommand}" CommandParameter="maintenance" Tag="&#xE777;" Content="固件维护"/>
@@ -384,8 +384,8 @@
                                             <Button Style="{StaticResource QuickActionStyle}" Tag="&#xE753;" Margin="0,0,10,0" Command="{Binding NavigateCommand}" CommandParameter="device">
                                                 <StackPanel><TextBlock Text="配置天气与网络" FontWeight="SemiBold" FontSize="12.5"/><TextBlock Text="天气 · MQTT · NTP" Style="{StaticResource CaptionStyle}" FontSize="11" Margin="0,2,0,0"/></StackPanel>
                                             </Button>
-                                            <Button Style="{StaticResource QuickActionStyle}" Tag="&#xE787;" Margin="0,0,10,0" Command="{Binding NavigateCommand}" CommandParameter="schedules">
-                                                <StackPanel><TextBlock Text="管理日程" FontWeight="SemiBold" FontSize="12.5"/><TextBlock Text="ICS 预览与导入" Style="{StaticResource CaptionStyle}" FontSize="11" Margin="0,2,0,0"/></StackPanel>
+                                            <Button Style="{StaticResource QuickActionStyle}" Tag="&#xE895;" Margin="0,0,10,0" Command="{Binding NavigateCommand}" CommandParameter="schedules">
+                                                <StackPanel><TextBlock Text="云服务与日程" FontWeight="SemiBold" FontSize="12.5"/><TextBlock Text="云待办 · 云课表 · 云推送" Style="{StaticResource CaptionStyle}" FontSize="11" Margin="0,2,0,0"/></StackPanel>
                                             </Button>
                                             <Button Style="{StaticResource QuickActionStyle}" Tag="&#xE8B7;" Margin="0,0,10,0" Command="{Binding NavigateCommand}" CommandParameter="storage">
                                                 <StackPanel><TextBlock Text="浏览 SD 文件" FontWeight="SemiBold" FontSize="12.5"/><TextBlock Text="上传 · 下载 · 删除" Style="{StaticResource CaptionStyle}" FontSize="11" Margin="0,2,0,0"/></StackPanel>
@@ -527,49 +527,187 @@
                     </Border>
                 </Grid>
 
-                <!-- ========== 日程与日历 ========== -->
+                <!-- ========== 云服务与日程（UniversityToDo 云待办 / 云课表 / 云推送 + 本地 ICS 备用） ========== -->
                 <Grid Grid.Row="1" Style="{StaticResource SchedulesPage}">
-                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                    <HeaderedContentControl Style="{StaticResource SectionCard}" Header="ICS 日程预览与导入" Tag="&#xE787;">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel>
-                            <TextBlock Text="选择文件仅在本地解析预览，不会修改设备。确认内容后再上传并导入。" Style="{StaticResource CaptionStyle}" Margin="0,-6,0,14"/>
-                            <Grid>
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <WrapPanel>
-                                    <Button Content="选择 ICS 并预览" Tag="&#xE8E5;" Command="{Binding Device.SelectIcsCommand}" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,8"/>
-                                    <Button Content="读取设备 ICS 预览" Command="{Binding Device.PreviewDeviceIcsCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,8"/>
-                                    <Button Content="下载设备 ICS" Tag="&#xE896;" Command="{Binding Device.DownloadIcsCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,8"/>
-                                </WrapPanel>
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
-                                    <TextBlock Text="重复日程窗口（7～180 天）" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                    <TextBox Text="{Binding Device.IcsImportDays, UpdateSourceTrigger=PropertyChanged}" Width="84"/>
+                            <!-- 顶卡：云同步实时状态 + 快捷控制 -->
+                            <HeaderedContentControl Style="{StaticResource SectionCard}" Header="UniversityToDo 云服务状态" Tag="&#xE895;" Background="{StaticResource InfoContainerBrush}" BorderBrush="{StaticResource InfoBrush}">
+                                <StackPanel>
+                                    <StackPanel Margin="0,-4,0,12">
+                                        <TextBlock Text="{Binding Device.UtodoStatusSummary}" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                        <TextBlock Style="{StaticResource CaptionStyle}" Margin="0,4,0,0" TextWrapping="Wrap">
+                                            <Run Text="设备 ID："/><Run Text="{Binding Device.UtodoDeviceId, Mode=OneWay}"/>
+                                            <Run Text="   ·   通道："/><Run Text="{Binding Device.UtodoSseBadgeText, Mode=OneWay}"/>
+                                            <Run Text="   ·   本机日程："/><Run Text="{Binding Device.ScheduleText, Mode=OneWay}"/>
+                                        </TextBlock>
+                                    </StackPanel>
+                                    <WrapPanel>
+                                        <Button Content="立即同步待办与课表" Tag="&#xE895;" Command="{Binding Device.SyncUtodoCommand}" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,8"/>
+                                        <Button Content="发送测试推送" Tag="&#xEA8F;" Command="{Binding Device.TestUtodoPushCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,8"/>
+                                        <Button Content="读取云配置" Tag="&#xE72C;" Command="{Binding Device.LoadUtodoConfigCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,16,8"/>
+                                        <Button Content="切到今日日程" Command="{Binding Device.SetUtodoModeCommand}" CommandParameter="agenda" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,8"/>
+                                        <Button Content="切到云端待办" Command="{Binding Device.SetUtodoModeCommand}" CommandParameter="todo" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,8"/>
+                                        <Button Content="切到整月日历" Command="{Binding Device.SetUtodoModeCommand}" CommandParameter="month" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,0,8"/>
+                                    </WrapPanel>
                                 </StackPanel>
+                            </HeaderedContentControl>
+
+                            <!-- 中部两栏：账密登录绑定 + 云课表/云推送策略 -->
+                            <Grid Margin="0,0,0,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="16"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+
+                                <HeaderedContentControl Grid.Column="0" Style="{StaticResource SectionCard}" Header="云服务端账密登录与绑定" Tag="&#xE71B;" Margin="0">
+                                    <StackPanel>
+                                        <TextBlock Text="输入 UniversityToDo 账号密码，上位机直连云端为当前 ESP32 签发独立设备令牌并写入设备（密码仅用于本次登录，不会保存或发给设备）。" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" Margin="0,-6,0,12"/>
+                                        <TextBlock Text="Cloud Server 地址（http:// 或 https://）" Style="{StaticResource CaptionStyle}" Margin="0,0,0,4"/>
+                                        <TextBox Text="{Binding Device.UtodoServerUrl, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
+                                        <TextBlock Text="账号（用户名）" Style="{StaticResource CaptionStyle}" Margin="0,0,0,4"/>
+                                        <TextBox Text="{Binding Device.UtodoUsername, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
+                                        <TextBlock Text="密码（登录成功后自动清空）" Style="{StaticResource CaptionStyle}" Margin="0,0,0,4"/>
+                                        <Grid Margin="0,0,0,12">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                            <PasswordBox x:Name="UtodoPasswordBox" PasswordChanged="UtodoPasswordBox_OnPasswordChanged" Margin="0,0,8,0"/>
+                                            <Button Grid.Column="1" Content="登录并绑定" Command="{Binding Device.LoginUtodoCommand}" Style="{StaticResource PrimaryButtonStyle}"/>
+                                        </Grid>
+                                        <Border Background="{StaticResource CardVariantBrush}" BorderBrush="{StaticResource DividerBrush}" BorderThickness="1" CornerRadius="10" Padding="12,8" Margin="0,0,0,10">
+                                            <TextBlock Text="{Binding Device.UtodoTokenStatus}" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"/>
+                                        </Border>
+                                        <TextBlock Text="手动覆盖设备令牌（通常无需填写）" Style="{StaticResource CaptionStyle}" Margin="0,0,0,4"/>
+                                        <TextBox Text="{Binding Device.UtodoToken, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"/>
+                                        <CheckBox Content="保存时清除已保存的设备令牌" IsChecked="{Binding Device.ClearUtodoToken}"/>
+                                    </StackPanel>
+                                </HeaderedContentControl>
+
+                                <HeaderedContentControl Grid.Column="2" Style="{StaticResource SectionCard}" Header="同步与云推送策略" Tag="&#xE713;" Margin="0">
+                                    <StackPanel>
+                                        <CheckBox Content="启用云端同步与 SSE 实时长连接（秒级同步）" IsChecked="{Binding Device.UtodoEnabled}" Margin="0,0,0,10"/>
+                                        <CheckBox Content="自动同步云端课表到本机日程（覆盖本机日程）" IsChecked="{Binding Device.UtodoScheduleSync}" Margin="0,0,0,10"/>
+                                        <CheckBox Content="收到云推送时自动通过 DeepSeek TTS 语音播报" IsChecked="{Binding Device.UtodoPushTts}" Margin="0,0,0,12"/>
+                                        <TextBlock Text="夜间免打扰时段（小时 0～23，起止相同则关闭静音）" Style="{StaticResource CaptionStyle}" Margin="0,0,0,6"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                            <TextBox Text="{Binding Device.UtodoDndStart, UpdateSourceTrigger=PropertyChanged}" Width="68"/>
+                                            <TextBlock Text="点  至" VerticalAlignment="Center" Margin="8,0,8,0" Style="{StaticResource CaptionStyle}"/>
+                                            <TextBox Text="{Binding Device.UtodoDndEnd, UpdateSourceTrigger=PropertyChanged}" Width="68"/>
+                                            <TextBlock Text="点仅静默弹窗" VerticalAlignment="Center" Margin="8,0,0,0" Style="{StaticResource CaptionStyle}"/>
+                                        </StackPanel>
+                                        <TextBlock Text="SSE 断开时的兜底轮询周期（分钟，1～120）" Style="{StaticResource CaptionStyle}" Margin="0,0,0,4"/>
+                                        <TextBox Text="{Binding Device.UtodoIntervalMin, UpdateSourceTrigger=PropertyChanged}" Width="120" HorizontalAlignment="Left" Margin="0,0,0,14"/>
+                                        <Button Content="保存云服务配置" Tag="&#xE74E;" Command="{Binding Device.SaveUtodoConfigCommand}" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left"/>
+                                    </StackPanel>
+                                </HeaderedContentControl>
                             </Grid>
-                            <Border Background="{StaticResource CardVariantBrush}" BorderBrush="{StaticResource DividerBrush}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,4,0,12">
-                                <TextBlock Text="{Binding Device.IcsSourceText}" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"/>
-                            </Border>
-                            <WrapPanel>
-                                <Button Content="上传所选 ICS 到设备" Tag="&#xE898;" Command="{Binding Device.UploadIcsCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0"/>
-                                <Button Content="解析设备 ICS 并覆盖日程" Command="{Binding Device.ImportIcsCommand}" Style="{StaticResource PrimaryButtonStyle}"/>
-                            </WrapPanel>
+
+                            <!-- 主动语音简报与异常告警 -->
+                            <HeaderedContentControl Style="{StaticResource SectionCard}" Header="主动语音简报与异常告警" Tag="&#xE7F5;" Margin="0,0,0,14">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding Device.ProStatusSummary}" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" Margin="0,-4,0,10"/>
+                                    <WrapPanel Margin="0,0,0,12">
+                                        <Button Content="立即播报早安简报" Command="{Binding Device.TriggerProactiveCommand}" CommandParameter="morning" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,6"/>
+                                        <Button Content="立即播报晚间预告" Command="{Binding Device.TriggerProactiveCommand}" CommandParameter="evening" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,6"/>
+                                        <Button Content="发送异常告警测试" Command="{Binding Device.TriggerProactiveCommand}" CommandParameter="test_alert" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,0,6"/>
+                                    </WrapPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="20"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <CheckBox Content="每日定时播报早安简报（天气/预警/首课/待办/低电费）" IsChecked="{Binding Device.ProMorningEnabled}" Margin="0,0,0,6"/>
+                                            <StackPanel Orientation="Horizontal" Margin="20,0,0,10">
+                                                <TextBox Text="{Binding Device.ProMorningHour, UpdateSourceTrigger=PropertyChanged}" Width="56"/>
+                                                <TextBlock Text="时" VerticalAlignment="Center" Margin="6,0,8,0" Style="{StaticResource CaptionStyle}"/>
+                                                <TextBox Text="{Binding Device.ProMorningMin, UpdateSourceTrigger=PropertyChanged}" Width="56"/>
+                                                <TextBlock Text="分" VerticalAlignment="Center" Margin="6,0,0,0" Style="{StaticResource CaptionStyle}"/>
+                                            </StackPanel>
+                                            <CheckBox Content="每日定时播报晚间预告（明日天气/首课/未完成待办）" IsChecked="{Binding Device.ProEveningEnabled}" Margin="0,0,0,6"/>
+                                            <StackPanel Orientation="Horizontal" Margin="20,0,0,10">
+                                                <TextBox Text="{Binding Device.ProEveningHour, UpdateSourceTrigger=PropertyChanged}" Width="56"/>
+                                                <TextBlock Text="时" VerticalAlignment="Center" Margin="6,0,8,0" Style="{StaticResource CaptionStyle}"/>
+                                                <TextBox Text="{Binding Device.ProEveningMin, UpdateSourceTrigger=PropertyChanged}" Width="56"/>
+                                                <TextBlock Text="分" VerticalAlignment="Center" Margin="6,0,0,0" Style="{StaticResource CaptionStyle}"/>
+                                            </StackPanel>
+                                            <CheckBox Content="触发时同步 DeepSeek TTS 语音播报（关闭时仅弹窗）" IsChecked="{Binding Device.ProTtsEnabled}" Margin="0,0,0,8"/>
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="免打扰" VerticalAlignment="Center" Margin="0,0,8,0" Style="{StaticResource CaptionStyle}"/>
+                                                <TextBox Text="{Binding Device.ProDndStart, UpdateSourceTrigger=PropertyChanged}" Width="56"/>
+                                                <TextBlock Text="点至" VerticalAlignment="Center" Margin="6,0,6,0" Style="{StaticResource CaptionStyle}"/>
+                                                <TextBox Text="{Binding Device.ProDndEnd, UpdateSourceTrigger=PropertyChanged}" Width="56"/>
+                                                <TextBlock Text="点（橙/红预警可穿透）" VerticalAlignment="Center" Margin="6,0,0,0" Style="{StaticResource CaptionStyle}"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <CheckBox Content="气象灾害预警新增/升级自动播报" IsChecked="{Binding Device.ProAlertWeather}" Margin="0,0,0,8"/>
+                                            <CheckBox Content="宿舍电费低余额主动告警（6 小时冷却防刷屏）" IsChecked="{Binding Device.ProAlertElec}" Margin="0,0,0,6"/>
+                                            <StackPanel Orientation="Horizontal" Margin="20,0,0,8">
+                                                <TextBlock Text="低电费阈值" VerticalAlignment="Center" Margin="0,0,8,0" Style="{StaticResource CaptionStyle}"/>
+                                                <TextBox Text="{Binding Device.ProElecLowKwh, UpdateSourceTrigger=PropertyChanged}" Width="64"/>
+                                                <TextBlock Text="度（0～200，≤此值告警）" VerticalAlignment="Center" Margin="6,0,0,0" Style="{StaticResource CaptionStyle}"/>
+                                            </StackPanel>
+                                            <CheckBox Content="设备未充电低电量主动告警（带迟滞复位）" IsChecked="{Binding Device.ProAlertBattery}" Margin="0,0,0,6"/>
+                                            <StackPanel Orientation="Horizontal" Margin="20,0,0,8">
+                                                <TextBlock Text="低电量阈值" VerticalAlignment="Center" Margin="0,0,8,0" Style="{StaticResource CaptionStyle}"/>
+                                                <TextBox Text="{Binding Device.ProBatteryLowPct, UpdateSourceTrigger=PropertyChanged}" Width="64"/>
+                                                <TextBlock Text="%（5～50）" VerticalAlignment="Center" Margin="6,0,0,0" Style="{StaticResource CaptionStyle}"/>
+                                            </StackPanel>
+                                            <CheckBox Content="室内温湿度异常告警（持续 3 分钟触发）" IsChecked="{Binding Device.ProAlertIndoor}" Margin="0,0,0,12"/>
+                                            <Button Content="保存简报与告警配置" Tag="&#xE74E;" Command="{Binding Device.SaveProactiveConfigCommand}" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </HeaderedContentControl>
+
+                            <!-- 底部折叠区：保留本地 ICS 手动导入作为离线备用 -->
+                            <Expander Header="本地 ICS 离线日程导入与预览（未启用云课表时的备用方案）" IsExpanded="False" Margin="0,0,0,8">
+                                <StackPanel Margin="0,10,0,0">
+                                    <HeaderedContentControl Style="{StaticResource SectionCard}" Header="ICS 日程预览与导入" Tag="&#xE787;">
+                                        <StackPanel>
+                                            <TextBlock Text="选择文件仅在本地解析预览，不会修改设备。启用云课表自动同步后，云端课表变更会自动覆盖本地日程。" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" Margin="0,-6,0,14"/>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <WrapPanel>
+                                                    <Button Content="选择 ICS 并预览" Tag="&#xE8E5;" Command="{Binding Device.SelectIcsCommand}" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,8"/>
+                                                    <Button Content="读取设备 ICS 预览" Command="{Binding Device.PreviewDeviceIcsCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,8"/>
+                                                    <Button Content="下载设备 ICS" Tag="&#xE896;" Command="{Binding Device.DownloadIcsCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,8"/>
+                                                </WrapPanel>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                                                    <TextBlock Text="重复日程窗口（7～180 天）" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                    <TextBox Text="{Binding Device.IcsImportDays, UpdateSourceTrigger=PropertyChanged}" Width="84"/>
+                                                </StackPanel>
+                                            </Grid>
+                                            <Border Background="{StaticResource CardVariantBrush}" BorderBrush="{StaticResource DividerBrush}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,4,0,12">
+                                                <TextBlock Text="{Binding Device.IcsSourceText}" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"/>
+                                            </Border>
+                                            <WrapPanel>
+                                                <Button Content="上传所选 ICS 到设备" Tag="&#xE898;" Command="{Binding Device.UploadIcsCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0"/>
+                                                <Button Content="解析设备 ICS 并覆盖日程" Command="{Binding Device.ImportIcsCommand}" Style="{StaticResource PrimaryButtonStyle}"/>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </HeaderedContentControl>
+                                    <HeaderedContentControl Style="{StaticResource SectionCard}" Header="本地 ICS 日程预览" Tag="&#xE8FD;" Margin="0" Background="{StaticResource SuccessContainerBrush}" BorderBrush="{StaticResource SuccessBrush}">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Device.IcsPreviewSummary}" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" Margin="0,-6,0,12"/>
+                                            <Border Style="{StaticResource TableFrame}" Height="260">
+                                                <DataGrid ItemsSource="{Binding Device.IcsEvents}" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True">
+                                                    <DataGrid.Columns>
+                                                        <DataGridTextColumn Header="日期" Binding="{Binding DateText}" Width="190"/>
+                                                        <DataGridTextColumn Header="时间" Binding="{Binding TimeText}" Width="145"/>
+                                                        <DataGridTextColumn Header="标题" Binding="{Binding Summary}" Width="*"/>
+                                                        <DataGridTextColumn Header="地点" Binding="{Binding Location}" Width="180"/>
+                                                    </DataGrid.Columns>
+                                                </DataGrid>
+                                            </Border>
+                                        </StackPanel>
+                                    </HeaderedContentControl>
+                                </StackPanel>
+                            </Expander>
                         </StackPanel>
-                    </HeaderedContentControl>
-                    <HeaderedContentControl Grid.Row="1" Style="{StaticResource SectionCard}" Header="日程预览" Tag="&#xE8FD;" Margin="0" Background="{StaticResource SuccessContainerBrush}" BorderBrush="{StaticResource SuccessBrush}">
-                        <Grid>
-                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                            <TextBlock Text="{Binding Device.IcsPreviewSummary}" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" Margin="0,-6,0,12"/>
-                            <Border Grid.Row="1" Style="{StaticResource TableFrame}">
-                                <DataGrid ItemsSource="{Binding Device.IcsEvents}" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True">
-                                    <DataGrid.Columns>
-                                        <DataGridTextColumn Header="日期" Binding="{Binding DateText}" Width="190"/>
-                                        <DataGridTextColumn Header="时间" Binding="{Binding TimeText}" Width="145"/>
-                                        <DataGridTextColumn Header="标题" Binding="{Binding Summary}" Width="*"/>
-                                        <DataGridTextColumn Header="地点" Binding="{Binding Location}" Width="180"/>
-                                    </DataGrid.Columns>
-                                </DataGrid>
-                            </Border>
-                        </Grid>
-                    </HeaderedContentControl>
+                    </ScrollViewer>
                 </Grid>
 
                 <!-- ========== SD 存储 ========== -->
@@ -852,6 +990,15 @@
                             <controls:DevicePreview Margin="0,0,0,14"/>
                             <HeaderedContentControl Style="{StaticResource SectionCard}" Header="遥测摘要" Tag="&#xE713;" Margin="0">
                                 <StackPanel Margin="0,-4,0,0">
+                                    <Grid Margin="0,0,0,12">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                        <TextBlock Text="板端右栏卡片" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center"/>
+                                        <ComboBox Grid.Column="2" SelectedIndex="{Binding SelectedDisplayCardIndex}" MinHeight="34" Padding="10,6" ToolTip="固定 ESP32 右栏显示卡片；切换上位机页面不会覆盖此设置">
+                                            <ComboBoxItem Content="固定：电脑资源"/>
+                                            <ComboBoxItem Content="固定：媒体播放"/>
+                                            <ComboBoxItem Content="自动切换（播放时切媒体）"/>
+                                        </ComboBox>
+                                    </Grid>
                                     <UniformGrid Columns="2" Margin="0,0,0,10">
                                         <StackPanel Margin="0,0,10,0">
                                             <TextBlock Text="连接方式" Style="{StaticResource CaptionStyle}"/>

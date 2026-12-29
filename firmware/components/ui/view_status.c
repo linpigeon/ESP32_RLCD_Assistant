@@ -14,12 +14,15 @@
 #include "esp_timer.h"
 #include "icons.h"
 #include "ui_theme.h"
+#include "utodo_client.h"
+#include "voice_engine.h"
 
 static lv_obj_t *s_batt_box;
 static lv_obj_t *s_batt_cap;
 static lv_obj_t *s_lbl_pct;
 static lv_obj_t *s_voice_badge;
 static lv_obj_t *s_icon_mic;
+static lv_obj_t *s_icon_cloud;
 static lv_obj_t *s_icon_wifi;
 static lv_obj_t *s_icon_bt;
 static lv_obj_t *s_icon_leaf;
@@ -43,7 +46,8 @@ static int s_wifi_shown = -1;
 static int s_bt_shown = -1;
 static int s_dot_ok = -1;
 static int s_leaf_shown = -1;
-static int s_voice_mode = -1; /* -1: unset, 0: off, 1: idle ready, 2: active */
+static int s_voice_mode = -1; /* -1: unset, 0: off, 1: idle ready, 2: active, 3: muted */
+static int s_cloud_mode = -1; /* -1: unset, 0: hidden, 1: SSE live, 2: poll ok, 3: offline/err */
 
 static lv_coord_t text_width_px(const lv_font_t *font, const char *text)
 {
@@ -120,6 +124,7 @@ void view_status_create(lv_obj_t *parent)
     s_leaf_shown = -1;
     s_elec_low = -1;
     s_voice_mode = -1;
+    s_cloud_mode = -1;
 
     const lv_coord_t inner_w = P_STATUS_W - 2;
 
@@ -170,9 +175,15 @@ void view_status_create(lv_obj_t *parent)
     s_lbl_elec = ui_create_label(s_elec_badge, "--度", UI_FONT_SMALL, UI_TEXT);
     lv_obj_set_pos(s_lbl_elec, 17, 0);
 
-    /* ---- 右侧：语音麦克风图标 + 电池右对齐 ------------------------------ */
+    /* ---- 右侧：云同步图标 + 语音麦克风图标 + 电池右对齐 ----------------- */
     const lv_coord_t batt_x = inner_w - STAT_BATT_W - 9;
     const lv_coord_t mic_x = batt_x - 24;
+    const lv_coord_t cloud_x = mic_x - 20;
+
+    s_icon_cloud = ui_create_icon(parent, &icon_cloud, UI_TEXT);
+    lv_obj_set_size(s_icon_cloud, 16, 16);
+    lv_obj_set_pos(s_icon_cloud, cloud_x, STAT_ICON_Y);
+    lv_obj_add_flag(s_icon_cloud, LV_OBJ_FLAG_HIDDEN);
 
     s_voice_badge = ui_create_panel(parent);
     lv_obj_set_pos(s_voice_badge, mic_x, 3);
@@ -209,14 +220,21 @@ static void layout_bar(const app_snapshot_t *snap)
 {
     const lv_coord_t inner_w = P_STATUS_W - 2;
     const lv_coord_t batt_x = inner_w - STAT_BATT_W - 9;
-    const lv_coord_t right_limit = (s_voice_mode > 0) ? (batt_x - 24 - 6) : (batt_x - 8);
+    const lv_coord_t mic_x = batt_x - 24;
+    const lv_coord_t cloud_x = (s_voice_mode > 0) ? (mic_x - 20) : (batt_x - 20);
+    if (s_icon_cloud != NULL) {
+        lv_obj_set_pos(s_icon_cloud, cloud_x, STAT_ICON_Y);
+    }
+    const lv_coord_t right_limit = (s_cloud_mode > 0)
+        ? (cloud_x - 6)
+        : ((s_voice_mode > 0) ? (mic_x - 6) : (batt_x - 8));
 
     lv_coord_t x = 7;
     if (snap->net.wifi_state == NET_STATE_CONNECTED) {
         lv_obj_set_pos(s_icon_wifi, x, STAT_ICON_Y);
         x += STAT_ICON_GAP;
     }
-    if (snap->net.ble_advertising) {
+    if (snap->net.ble_advertising || snap->net.ble_clients > 0) {
         lv_obj_set_pos(s_icon_bt, x, STAT_ICON_Y);
         x += STAT_ICON_GAP;
     }
@@ -281,6 +299,7 @@ void view_status_update(const app_snapshot_t *snap, bool force)
         s_leaf_shown = -1;
         s_elec_low = -1;
         s_voice_mode = -1;
+        s_cloud_mode = -1;
     }
 
     char buf[32];
@@ -338,7 +357,7 @@ void view_status_update(const app_snapshot_t *snap, bool force)
     }
 
     set_obj_shown(s_icon_wifi, &s_wifi_shown, snap->net.wifi_state == NET_STATE_CONNECTED);
-    set_obj_shown(s_icon_bt, &s_bt_shown, snap->net.ble_advertising);
+    set_obj_shown(s_icon_bt, &s_bt_shown, snap->net.ble_advertising || snap->net.ble_clients > 0);
     set_obj_shown(s_icon_leaf, &s_leaf_shown, snap->power.save_mode);
 
     const char *bad = svc_not_ready(snap);
@@ -360,6 +379,36 @@ void view_status_update(const app_snapshot_t *snap, bool force)
         (void)strlcpy(buf, bad, sizeof(buf));
     }
     set_cached(s_lbl_svc, s_cache_svc, sizeof(s_cache_svc), buf);
+
+    /* 云同步状态栏标识：未配置隐藏 / SSE 实时在线 / 轮询正常 / 离线异常 */
+    if (s_icon_cloud != NULL) {
+        utodo_status_brief_t ub;
+        utodo_client_get_brief(&ub);
+        int cmode = 0;
+        if (ub.configured) {
+            if (ub.sse_online) {
+                cmode = 1;
+            } else if (ub.valid && !ub.has_error) {
+                cmode = 2;
+            } else {
+                cmode = 3;
+            }
+        }
+        if (cmode != s_cloud_mode) {
+            s_cloud_mode = cmode;
+            if (cmode == 0) {
+                lv_obj_add_flag(s_icon_cloud, LV_OBJ_FLAG_HIDDEN);
+            } else {
+                const lv_image_dsc_t *src = (cmode == 1) ? &icon_cloud_live
+                                          : (cmode == 2) ? &icon_cloud
+                                                         : &icon_cloud_off;
+                lv_image_set_src(s_icon_cloud, src);
+                ui_set_icon_color(s_icon_cloud, UI_TEXT);
+                lv_obj_remove_flag(s_icon_cloud, LV_OBJ_FLAG_HIDDEN);
+            }
+        }
+    }
+
     view_status_update_voice(&snap->host);
     layout_bar(snap);
 }
@@ -369,11 +418,24 @@ void view_status_update_voice(const app_host_t *host)
     if (host == NULL || s_voice_badge == NULL || s_icon_mic == NULL) {
         return;
     }
+    voice_runtime_status_t vst;
+    voice_engine_get_status(&vst);
+
     const int64_t age_ms = esp_timer_get_time() / 1000 - host->received_ms;
     const bool fresh = host->valid && age_ms >= 0 && age_ms <= HOST_STALE_MS;
     const bool ai_fresh = fresh || host->ai_local;
-    const bool active = ai_fresh && host->ai_state[0] != '\0' && strcmp(host->ai_state, "idle") != 0;
-    const int mode = !ai_fresh ? 0 : (active ? 2 : 1);
+    const bool state_muted = (strcmp(host->ai_state, "muted") == 0 || strcmp(host->ai_state, "off") == 0);
+    const bool active = ai_fresh && host->ai_state[0] != '\0' &&
+                        strcmp(host->ai_state, "idle") != 0 && !state_muted;
+
+    int mode = 0;
+    if (active) {
+        mode = 2;
+    } else if (!vst.enabled || (ai_fresh && state_muted)) {
+        mode = 3;
+    } else {
+        mode = 1;
+    }
 
     if (mode == s_voice_mode) {
         return;
@@ -382,12 +444,20 @@ void view_status_update_voice(const app_host_t *host)
     if (mode == 0) {
         lv_obj_add_flag(s_voice_badge, LV_OBJ_FLAG_HIDDEN);
     } else if (mode == 1) {
-        /* 语音就绪待唤醒：透明底 + 纯黑麦克风图标 */
+        /* 语音就绪待唤醒：透明底 + 纯黑开麦图标 */
+        lv_image_set_src(s_icon_mic, &icon_mic);
+        lv_obj_set_style_bg_opa(s_voice_badge, LV_OPA_TRANSP, LV_PART_MAIN);
+        ui_set_icon_color(s_icon_mic, UI_TEXT);
+        lv_obj_remove_flag(s_voice_badge, LV_OBJ_FLAG_HIDDEN);
+    } else if (mode == 3) {
+        /* 闭麦 / 语音已关闭：透明底 + 纯黑斜杠闭麦图标 */
+        lv_image_set_src(s_icon_mic, &icon_mic_off);
         lv_obj_set_style_bg_opa(s_voice_badge, LV_OPA_TRANSP, LV_PART_MAIN);
         ui_set_icon_color(s_icon_mic, UI_TEXT);
         lv_obj_remove_flag(s_voice_badge, LV_OBJ_FLAG_HIDDEN);
     } else {
         /* 已唤醒 / 对话中：纯黑反色胶囊 + 纯白麦克风图标 */
+        lv_image_set_src(s_icon_mic, &icon_mic);
         lv_obj_set_style_bg_color(s_voice_badge, UI_INVERT_BG, LV_PART_MAIN);
         lv_obj_set_style_bg_opa(s_voice_badge, LV_OPA_COVER, LV_PART_MAIN);
         ui_set_icon_color(s_icon_mic, UI_INVERT_TEXT);

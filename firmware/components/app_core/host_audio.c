@@ -68,13 +68,13 @@
 #define AUDIO_TX_STACK_BYTES     36864
 #define AUDIO_TASK_PRIO          4
 
-#define WAKE_WAV_SD_PATH         "/sdcard/audio/wake_man.wav"
+#define WAKE_WAV_SD_PATH         "/sdcard/audio/wake_wozai.wav"
 #define EXIT_WAV_SD_PATH         "/sdcard/audio/mamba_out.wav"
 
-extern const uint8_t wake_man_wav_start[]  asm("_binary_wake_man_wav_start");
-extern const uint8_t wake_man_wav_end[]    asm("_binary_wake_man_wav_end");
-extern const uint8_t mamba_out_wav_start[] asm("_binary_mamba_out_wav_start");
-extern const uint8_t mamba_out_wav_end[]   asm("_binary_mamba_out_wav_end");
+extern const uint8_t wake_wozai_wav_start[] asm("_binary_wake_wozai_wav_start");
+extern const uint8_t wake_wozai_wav_end[]   asm("_binary_wake_wozai_wav_end");
+extern const uint8_t mamba_out_wav_start[]  asm("_binary_mamba_out_wav_start");
+extern const uint8_t mamba_out_wav_end[]    asm("_binary_mamba_out_wav_end");
 
 static const char *TAG = "host_audio";
 static int s_socket = -1;
@@ -364,7 +364,7 @@ static void play_local_wav_sound(int16_t *stereo, const char *sd_path,
 
 static void play_local_wake_sound(int16_t *stereo)
 {
-    play_local_wav_sound(stereo, WAKE_WAV_SD_PATH, wake_man_wav_start, wake_man_wav_end, "wake_man.wav");
+    play_local_wav_sound(stereo, WAKE_WAV_SD_PATH, wake_wozai_wav_start, wake_wozai_wav_end, "wake_wozai.wav");
 }
 
 static void play_local_exit_sound(int16_t *stereo)

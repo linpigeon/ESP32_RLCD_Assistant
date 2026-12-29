@@ -61,9 +61,12 @@ public sealed class MediaTests
     [Fact]
     public async Task SystemMediaMonitor_ReadsWindowsSessionWithoutErrors()
     {
-        var snapshot = await new SystemMediaMonitor().GetSnapshotAsync(CancellationToken.None);
+        using var monitor = new SystemMediaMonitor();
+        var snapshot = await monitor.GetSnapshotAsync(CancellationToken.None);
+        var cached = await monitor.GetSnapshotAsync(CancellationToken.None);
 
         Assert.Contains(snapshot.State, new[] { "playing", "paused", "stopped" });
+        Assert.Equal(snapshot.State, cached.State);
     }
 
     [Theory]

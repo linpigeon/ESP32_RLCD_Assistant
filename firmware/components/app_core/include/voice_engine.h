@@ -10,6 +10,7 @@ extern "C" {
 #endif
 
 typedef struct {
+    bool     enabled;
     bool     running;
     bool     sr_ready;
     bool     awake;
@@ -34,6 +35,9 @@ void voice_engine_clear_history(void);
 
 /** 触发一次本地 wake_man.wav 试播。 */
 bool voice_engine_test_wake(void);
+
+/** 异步播报一段中文短句（用于云推送提醒；不开启语音对话窗口，不影响当前会话）。 */
+bool voice_engine_speak_async(const char *text);
 
 /** 读取运行态快照（供 /api/voice/config 与 /api/state 返回）。 */
 void voice_engine_get_status(voice_runtime_status_t *out);

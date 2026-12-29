@@ -445,30 +445,44 @@ bool net_wifi_deep_ps(void)
 }
 
 static portMUX_TYPE s_ps_mux = portMUX_INITIALIZER_UNLOCKED;
+static volatile bool s_ble_inited = false;
+static wifi_ps_type_t s_applied_ps = WIFI_PS_MIN_MODEM;
 
 static void apply_ps(bool deep)
 {
-    bool changed = false;
+    bool deep_changed = false;
     bool host_fast = false;
+    bool mode_changed = false;
+    wifi_ps_type_t mode = WIFI_PS_MIN_MODEM;
     const int64_t now = esp_timer_get_time();
     portENTER_CRITICAL(&s_ps_mux);
     host_fast = now < s_host_fast_until_us;
+    /* Wi-Fi 与 BLE 共存时 ESP-IDF 禁止 WIFI_PS_NONE，最高合法响应档为 WIFI_PS_MIN_MODEM */
+    const bool allow_none = !s_ble_inited;
+    mode = (host_fast && allow_none) ? WIFI_PS_NONE :
+           (host_fast ? WIFI_PS_MIN_MODEM :
+           (deep ? WIFI_PS_MAX_MODEM : WIFI_PS_MIN_MODEM));
     if (s_deep_ps != deep || s_host_ps_none != host_fast) {
+        deep_changed = (s_deep_ps != deep);
         s_deep_ps = deep;
         s_host_ps_none = host_fast;
-        changed = true;
+    }
+    if (mode != s_applied_ps) {
+        s_applied_ps = mode;
+        mode_changed = true;
     }
     portEXIT_CRITICAL(&s_ps_mux);
-    if (!changed) {
+    if (!mode_changed) {
         return;
     }
-    const wifi_ps_type_t mode = host_fast ? WIFI_PS_NONE :
-                                (deep ? WIFI_PS_MAX_MODEM : WIFI_PS_MIN_MODEM);
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_set_ps(mode));
-    if (host_fast) {
+    if (mode == WIFI_PS_NONE) {
         ESP_LOGD(TAG, "Wi-Fi 省电档 → NONE（主机数据流）");
+    } else if (deep_changed) {
+        ESP_LOGW(TAG, "Wi-Fi 省电档 → %s", mode == WIFI_PS_MAX_MODEM ? "MAX_MODEM（深睡）" : "MIN_MODEM（响应快）");
     } else {
-        ESP_LOGW(TAG, "Wi-Fi 省电档 → %s", deep ? "MAX_MODEM（深睡）" : "MIN_MODEM（响应快）");
+        ESP_LOGD(TAG, "Wi-Fi 省电档 → %s（主机流切换）",
+                 mode == WIFI_PS_MAX_MODEM ? "MAX_MODEM" : "MIN_MODEM");
     }
 }
 
@@ -759,7 +773,6 @@ bool net_time_take_rtc_sync_request(void)
 /* ==========================================================================
  * BLE：只做广播，用于状态指示与后续扩展
  * ========================================================================== */
-static bool s_ble_inited = false;
 static volatile uint8_t s_ble_clients = 0;
 static esp_ble_adv_params_t s_ble_adv_params = {
     .adv_int_min = 0x00A0,          /* 100ms */
@@ -773,6 +786,17 @@ static esp_ble_adv_params_t s_ble_adv_params = {
 static void ble_gap_cb(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param)
 {
     switch (event) {
+    case ESP_GAP_BLE_ADV_DATA_SET_COMPLETE_EVT:
+        if (param->adv_data_cmpl.status == ESP_BT_STATUS_SUCCESS) {
+            const esp_err_t aerr = esp_ble_gap_start_advertising(&s_ble_adv_params);
+            if (aerr != ESP_OK) {
+                ESP_LOGE(TAG, "start_advertising: %s", esp_err_to_name(aerr));
+            }
+        } else {
+            ESP_LOGW(TAG, "BLE 广播数据配置失败: %d", param->adv_data_cmpl.status);
+        }
+        break;
+
     case ESP_GAP_BLE_ADV_START_COMPLETE_EVT:
         if (param->adv_start_cmpl.status == ESP_BT_STATUS_SUCCESS) {
             ESP_LOGI(TAG, "BLE 广播已启动");
@@ -867,15 +891,15 @@ esp_err_t net_ble_start(const char *device_name)
     if (device_name) {
         esp_ble_gap_set_device_name(device_name);
     }
-    ESP_ERROR_CHECK_WITHOUT_ABORT(esp_ble_gap_config_adv_data(&adv_data));
-
-    err = esp_ble_gap_start_advertising(&s_ble_adv_params);
+    err = esp_ble_gap_config_adv_data(&adv_data);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "start_advertising: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, "config_adv_data: %s", esp_err_to_name(err));
         return err;
     }
 
     s_ble_inited = true;
+    /* 若此前处于 WIFI_PS_NONE，启用 BLE 后立即回到共存合法的 MIN_MODEM */
+    apply_ps(s_deep_ps);
     return ESP_OK;
 }
 

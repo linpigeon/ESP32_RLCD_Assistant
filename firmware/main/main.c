@@ -63,11 +63,13 @@
 #include "lvgl.h"
 #include "net_config.h"
 #include "net_services.h"
+#include "proactive_alert.h"
 #include "scheduler.h"
 #include "sd_log.h"
 #include "ui.h"
 #include "ui_boot_progress.h"
 #include "ui_fonts.h"
+#include "utodo_client.h"
 #include "voice_engine.h"
 #include "weather_client.h"
 #include "web_server.h"
@@ -171,20 +173,28 @@ static void on_button(bsp_btn_id_t id, bsp_btn_event_t evt, void *user)
     if (id == BSP_BTN_KEY) {
         switch (evt) {
         case BSP_BTN_EVT_CLICK:
-            /* 播报期间短按 KEY 直接打断播报；非播报时正常切明日课表 */
+            /* 播报期间短按 KEY 直接打断播报；云推送弹窗期间短按关闭；待办视图下翻页；其余切明日课表 */
             if (host_audio_trigger_barge_in()) {
                 break;
             }
-            /* 周条右移一天（右栏显示那天的课表） */
-            app_state_sched_day_step(+1);
+            if (utodo_client_get_alert(NULL, 0, NULL, 0, NULL)) {
+                utodo_client_dismiss_alert();
+                break;
+            }
+            if (ui_schedule_get_mode() == 1) {
+                ui_schedule_scroll(+1);
+            } else {
+                app_state_sched_day_step(+1);
+            }
             break;
         case BSP_BTN_EVT_DOUBLE_CLICK:
-            /* 列表往下翻一页（解决"一天 5 门课只显示得下 3 张"） */
+            /* 列表往下翻一页（日程或待办均适用） */
             ui_schedule_scroll(+1);
             break;
         case BSP_BTN_EVT_LONG_PRESS:
-            /* 刷新天气 + 全屏重绘（都是低频操作，合成一个长按） */
+            /* 刷新天气 + 云端待办 + 全屏重绘 */
             ui_request_weather_refresh();
+            utodo_client_request_refresh();
             bsp_lvgl_invalidate_all();
             break;
         default:
@@ -193,14 +203,18 @@ static void on_button(bsp_btn_id_t id, bsp_btn_event_t evt, void *user)
     } else if (id == BSP_BTN_BOOT) {
         switch (evt) {
         case BSP_BTN_EVT_CLICK:
-            /* 周条左移一天 */
-            app_state_sched_day_step(-1);
+            /* 待办视图上翻页；其余周条左移一天 */
+            if (ui_schedule_get_mode() == 1) {
+                ui_schedule_scroll(-1);
+            } else {
+                app_state_sched_day_step(-1);
+            }
             break;
         case BSP_BTN_EVT_DOUBLE_CLICK:
             ui_schedule_scroll(-1);
             break;
         case BSP_BTN_EVT_LONG_PRESS:
-            /* 日历展开 / 收起（展开成整月，再按回到周条 + 列表） */
+            /* 右栏三态切换：日程 → 云端待办 → 整月日历 → 日程 */
             ui_schedule_calendar_toggle();
             break;
         default:
@@ -411,8 +425,12 @@ static void net_task(void *arg)
         const bool net_ok = net_is_connected();
         const bool time_ok = app_time_is_sane();
         const bool manual = ui_take_weather_refresh_request();
+        if (time_ok) {
+            proactive_alert_tick();
+        }
         if (net_ok && time_ok) {
             quota_client_tick();
+            utodo_client_tick();
         }
 
         if (!net_ok || !time_ok) {
@@ -1015,6 +1033,8 @@ void app_main(void)
 #ifndef APP_SKIP_NET
     weather_client_init(&cfg);
     (void)quota_client_init();
+    (void)utodo_client_init();
+    (void)proactive_alert_init();
     const esp_err_t wifi_err = net_wifi_start(&cfg);
     if (wifi_err != ESP_OK) {
         app_health_ok = false;

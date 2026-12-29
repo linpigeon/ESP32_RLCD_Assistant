@@ -117,15 +117,16 @@ CONFIG_ESP_TLS_INSECURE=n
 CONFIG_ESP_TLS_USE_DS_PERIPHERAL=n
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
 CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
 
 # ---- LWIP ------------------------------------------------------------------
 CONFIG_LWIP_DHCP_RESTORE_LAST_IP=y
 CONFIG_LWIP_SO_RCVBUF=y
 # Socket 峰值：httpd 最多 4 个客户端 + 1 个监听 socket，加 MQTT 1、
-# SNTP 1、HTTPS 1，再预留 DNS/瞬时连接和失败重试的余量。默认 10 太紧，
-# 12 足够且只多两个轻量 socket 结构体，不按倍数盲目放大。
-CONFIG_LWIP_MAX_SOCKETS=12
+# 并发连接预算：httpd(4+3控制/监听) + MQTT(1) + UDP/音频(2) + SNTP(1) +
+# 云待办 SSE 长连接(1) + DeepSeek 语音/天气/额度瞬时 HTTPS 及 DNS(4) = 16。
+CONFIG_LWIP_MAX_SOCKETS=16
 # tcpip 线程栈。默认 3072 字节在「WiFi + SNTP + TLS + 日志」同时活动时偏紧，
 # 而它的栈溢出会表现为 lwIP 内部断言失败（例如 Invalid mbox），
 # 很容易被误判成初始化顺序问题。
@@ -214,13 +215,13 @@ CONFIG_RLCD_PIXEL_MAP_ROW_INVERTED=y
 CONFIG_RLCD_SELFTEST=n
 
 # ---- 电费提醒（MQTT 订阅） --------------------------------------------------
-# 发送端 EeletricityReminder 把电费报文推到 <your-mqtt-broker>:1883 的
+# 发送端 EeletricityReminder 把电费报文推到 frp-pen.com:12065 的
 # electricity/reminder 主题（明文 MQTT、无鉴权，约 30 秒一条）。
 # 本机订阅后把余额显示在左上角时钟区（天气温度下方）。
 # 换 broker / 主题请改 menuconfig，或改这里的值后重新 build。
-CONFIG_APP_ELEC_ENABLE=n
-CONFIG_APP_ELEC_MQTT_HOST=""
-CONFIG_APP_ELEC_MQTT_PORT=1883
+CONFIG_APP_ELEC_ENABLE=y
+CONFIG_APP_ELEC_MQTT_HOST="frp-pen.com"
+CONFIG_APP_ELEC_MQTT_PORT=12065
 CONFIG_APP_ELEC_MQTT_TOPIC="electricity/reminder"
 CONFIG_APP_ELEC_MQTT_USER=""
 CONFIG_APP_ELEC_MQTT_PASSWORD=""

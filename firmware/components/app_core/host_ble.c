@@ -4,6 +4,7 @@
 
 #include "app_state.h"
 #include "esp_gap_ble_api.h"
+#include "esp_gatt_common_api.h"
 #include "esp_gatts_api.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -223,10 +224,12 @@ static void host_gatts_cb(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if,
             app_state_set_ble(true, 0);
             (void)esp_ble_gap_start_advertising(&s_adv_params);
             ESP_LOGI(TAG, "上位机 BLE 已断开，恢复广播");
+        } else if (s_conn_id == 0xffff) {
+            (void)esp_ble_gap_start_advertising(&s_adv_params);
         }
         break;
     case ESP_GATTS_MTU_EVT:
-        ESP_LOGD(TAG, "BLE MTU=%u", param->mtu.mtu);
+        ESP_LOGI(TAG, "BLE MTU 已协商: %u 字节", (unsigned)param->mtu.mtu);
         break;
     default:
         break;
@@ -256,7 +259,11 @@ esp_err_t host_ble_start(void)
             return ESP_ERR_NO_MEM;
         }
     }
-    esp_err_t err = esp_ble_gatts_register_callback(host_gatts_cb);
+    esp_err_t err = esp_ble_gatt_set_local_mtu(517);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "设置 BLE 本地 MTU(517) 失败: %s", esp_err_to_name(err));
+    }
+    err = esp_ble_gatts_register_callback(host_gatts_cb);
     if (err != ESP_OK) {
         return err;
     }

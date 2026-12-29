@@ -414,6 +414,21 @@ void app_state_elec_commit(const app_elec_t *e)
              (int)(keep.usage + (keep.usage >= 0.0f ? 0.5f : -0.5f)), keep.status);
 }
 
+void app_state_elec_refresh_low(float low_kwh)
+{
+    if (!app_state_lock(200)) {
+        return;
+    }
+    if (s_st.elec.valid) {
+        const bool next_low = (s_st.elec.balance <= low_kwh);
+        if (s_st.elec.low != next_low) {
+            s_st.elec.low = next_low;
+            s_st.prefs.redraw_serial++;
+        }
+    }
+    app_state_unlock();
+}
+
 void app_state_svc(app_svc_id_t id, bool ok, uint32_t latency_ms, int code,
                    const char *reason)
 {

@@ -234,6 +234,8 @@
             <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, Microsoft YaHei UI"/>
             <Setter Property="FontSize" Value="12"/>
             <Setter Property="IsReadOnly" Value="True"/>
+            <Setter Property="IsUndoEnabled" Value="False"/>
+            <Setter Property="UndoLimit" Value="0"/>
             <Setter Property="AcceptsReturn" Value="True"/>
             <Setter Property="TextWrapping" Value="NoWrap"/>
             <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>

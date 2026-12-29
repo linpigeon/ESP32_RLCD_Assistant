@@ -184,8 +184,10 @@ public sealed class AgyQuotaServiceTests
             using var service = new AgyQuotaService(dataDir, agySettings);
             var message = service.InstallStatusLineBridge();
 
-            Assert.Contains("statusLine", File.ReadAllText(agySettings));
-            Assert.Contains("useG1Credits", File.ReadAllText(agySettings));
+            var content = File.ReadAllText(agySettings);
+            Assert.Contains("statusLine", content);
+            Assert.Contains("-WindowStyle Hidden", content);
+            Assert.Contains("useG1Credits", content);
             Assert.True(File.Exists(service.BridgeScriptPath));
             Assert.NotEmpty(message);
         }
@@ -222,5 +224,59 @@ public sealed class AgyQuotaServiceTests
 
         Assert.True(packet.Length > HostPacket.HeaderLength);
         Assert.True(packet.Length <= HostPacket.MaximumPacketLength);
+    }
+
+    [Fact]
+    public async Task HiddenProcessRunner_RunsConsoleCommandSilentlyAndCapturesOutput()
+    {
+        var result = await HiddenProcessRunner.RunAsync("cmd.exe", ["/d", "/c", "echo", "hidden_ok_123"], CancellationToken.None);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("hidden_ok_123", result.StandardOutput);
+    }
+
+    [Fact]
+    public async Task HiddenProcessRunner_PassesEnvironmentOverridesToChildProcess()
+    {
+        var overrides = new Dictionary<string, string>
+        {
+            ["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true",
+            ["ESP32_TEST_ENV_KEY"] = "val_456"
+        };
+
+        var result = await HiddenProcessRunner.RunAsync(
+            "cmd.exe",
+            ["/d", "/c", "echo %AGY_CLI_DISABLE_AUTO_UPDATE%:%ESP32_TEST_ENV_KEY%"],
+            CancellationToken.None,
+            environmentOverrides: overrides);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("true", result.StandardOutput);
+        Assert.Contains("val_456", result.StandardOutput);
+    }
+
+    [Fact]
+    public void HiddenProcessRunner_BuildEnvironmentBlock_IsDoubleNullTerminatedAndIncludesOverrides()
+    {
+        var block = HiddenProcessRunner.BuildEnvironmentBlock(new Dictionary<string, string>
+        {
+            ["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+        });
+
+        Assert.True(block.Length >= 2);
+        Assert.Equal('\0', block[^1]);
+        Assert.Equal('\0', block[^2]);
+        var entries = new string(block, 0, block.Length - 2).Split('\0');
+        Assert.Contains("AGY_CLI_DISABLE_AUTO_UPDATE=true", entries);
+    }
+
+    [Fact]
+    public void HiddenProcessRunner_QuotesCommandLineAndWrapsCmdScripts()
+    {
+        var exeCmd = HiddenProcessRunner.BuildCommandLine(@"C:\Program Files\agy\agy.exe", ["-p", "/usage", "--output-format", "json"]);
+        Assert.Equal("\"C:\\Program Files\\agy\\agy.exe\" -p /usage --output-format json", exeCmd);
+
+        var batCmd = HiddenProcessRunner.BuildCommandLine(@"C:\tools\agy.cmd", ["-p", "/usage"]);
+        Assert.StartsWith("cmd.exe /d /s /c ", batCmd);
     }
 }

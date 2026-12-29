@@ -20,6 +20,17 @@ public partial class MainWindow : Window
         _viewModel = viewModel;
         DataContext = viewModel;
         _viewModel.SecretsChanged += (_, _) => RefreshSecretBoxes();
+        _viewModel.Device.UtodoPasswordCleared += (_, _) =>
+        {
+            if (Dispatcher.CheckAccess())
+            {
+                UtodoPasswordBox.Password = string.Empty;
+            }
+            else
+            {
+                _ = Dispatcher.BeginInvoke(() => UtodoPasswordBox.Password = string.Empty);
+            }
+        };
         RefreshSecretBoxes();
     }
 
@@ -127,6 +138,7 @@ public partial class MainWindow : Window
         MqttPasswordBox.Password = _viewModel.Device.MqttPassword;
         DeviceKimiKeyBox.Password = _viewModel.Device.DeviceKimiKey;
         DeviceDeepSeekKeyBox.Password = _viewModel.Device.DeviceDeepSeekKey;
+        UtodoPasswordBox.Password = _viewModel.Device.UtodoPassword;
     }
 
     private void AdminTokenBox_OnPasswordChanged(object sender, RoutedEventArgs e) => _viewModel.AdminToken = AdminTokenBox.Password;
@@ -136,6 +148,7 @@ public partial class MainWindow : Window
     private void MqttPasswordBox_OnPasswordChanged(object sender, RoutedEventArgs e) => _viewModel.Device.MqttPassword = MqttPasswordBox.Password;
     private void DeviceKimiKeyBox_OnPasswordChanged(object sender, RoutedEventArgs e) => _viewModel.Device.DeviceKimiKey = DeviceKimiKeyBox.Password;
     private void DeviceDeepSeekKeyBox_OnPasswordChanged(object sender, RoutedEventArgs e) => _viewModel.Device.DeviceDeepSeekKey = DeviceDeepSeekKeyBox.Password;
+    private void UtodoPasswordBox_OnPasswordChanged(object sender, RoutedEventArgs e) => _viewModel.Device.UtodoPassword = UtodoPasswordBox.Password;
 
     private void DeviceLogBox_OnTextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
     {

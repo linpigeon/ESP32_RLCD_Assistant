@@ -68,6 +68,91 @@ public sealed class DeviceState
     [JsonPropertyName("pwr")] public DevicePowerModel PowerModel { get; set; } = new();
     [JsonPropertyName("ota")] public DeviceOtaState Ota { get; set; } = new();
     [JsonPropertyName("voice")] public DeviceVoiceRuntime Voice { get; set; } = new();
+    [JsonPropertyName("utodo")] public DeviceUtodoState Utodo { get; set; } = new();
+}
+
+public sealed class DeviceUtodoState
+{
+    [JsonPropertyName("configured")] public bool Configured { get; set; }
+    [JsonPropertyName("valid")] public bool Valid { get; set; }
+    [JsonPropertyName("sse_online")] public bool SseOnline { get; set; }
+    [JsonPropertyName("schedule_synced")] public bool ScheduleSynced { get; set; }
+    [JsonPropertyName("total_pending")] public int TotalPending { get; set; }
+    [JsonPropertyName("overdue")] public int Overdue { get; set; }
+    [JsonPropertyName("due_today")] public int DueToday { get; set; }
+    [JsonPropertyName("due_3d")] public int Due3Days { get; set; }
+    [JsonPropertyName("schedule_count")] public int ScheduleCount { get; set; }
+    [JsonPropertyName("server_rev")] public int ServerRev { get; set; }
+    [JsonPropertyName("last_err")] public string LastError { get; set; } = string.Empty;
+    [JsonPropertyName("mode")] public int Mode { get; set; }
+}
+
+public sealed class DeviceUtodoConfig
+{
+    [JsonPropertyName("enabled")] public bool Enabled { get; set; }
+    [JsonPropertyName("server_url")] public string ServerUrl { get; set; } = string.Empty;
+    [JsonPropertyName("token")] public string? Token { get; set; }
+    [JsonPropertyName("token_set")] public bool TokenSet { get; set; }
+    [JsonPropertyName("device_id")] public string DeviceId { get; set; } = string.Empty;
+    [JsonPropertyName("interval_min")] public int IntervalMin { get; set; } = 5;
+    [JsonPropertyName("push_tts")] public bool PushTts { get; set; } = true;
+    [JsonPropertyName("schedule_sync")] public bool ScheduleSync { get; set; } = true;
+    [JsonPropertyName("dnd_start")] public int DndStart { get; set; } = 23;
+    [JsonPropertyName("dnd_end")] public int DndEnd { get; set; } = 8;
+}
+
+public sealed class DeviceUtodoSyncResult
+{
+    [JsonPropertyName("ok")] public bool Ok { get; set; }
+    [JsonPropertyName("total_pending")] public int TotalPending { get; set; }
+    [JsonPropertyName("overdue")] public int Overdue { get; set; }
+    [JsonPropertyName("due_today")] public int DueToday { get; set; }
+    [JsonPropertyName("schedule_count")] public int ScheduleCount { get; set; }
+    [JsonPropertyName("server_rev")] public int ServerRev { get; set; }
+}
+
+public sealed class UtodoCloudLoginResult
+{
+    public string Token { get; set; } = string.Empty;
+    public string UserId { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string DeviceId { get; set; } = string.Empty;
+}
+
+public sealed class DeviceProactiveConfig
+{
+    [JsonPropertyName("morning_enabled")] public bool MorningEnabled { get; set; } = true;
+    [JsonPropertyName("morning_hour")] public int MorningHour { get; set; } = 8;
+    [JsonPropertyName("morning_min")] public int MorningMin { get; set; }
+    [JsonPropertyName("evening_enabled")] public bool EveningEnabled { get; set; } = true;
+    [JsonPropertyName("evening_hour")] public int EveningHour { get; set; } = 22;
+    [JsonPropertyName("evening_min")] public int EveningMin { get; set; }
+    [JsonPropertyName("alert_weather")] public bool AlertWeather { get; set; } = true;
+    [JsonPropertyName("alert_elec")] public bool AlertElec { get; set; } = true;
+    [JsonPropertyName("elec_low_kwh")] public int ElecLowKwh { get; set; } = 15;
+    [JsonPropertyName("alert_battery")] public bool AlertBattery { get; set; } = true;
+    [JsonPropertyName("battery_low_pct")] public int BatteryLowPct { get; set; } = 15;
+    [JsonPropertyName("alert_indoor")] public bool AlertIndoor { get; set; }
+    [JsonPropertyName("tts_enabled")] public bool TtsEnabled { get; set; } = true;
+    [JsonPropertyName("dnd_start")] public int DndStart { get; set; } = 23;
+    [JsonPropertyName("dnd_end")] public int DndEnd { get; set; } = 8;
+    [JsonPropertyName("runtime")] public DeviceProactiveRuntime Runtime { get; set; } = new();
+}
+
+public sealed class DeviceProactiveRuntime
+{
+    [JsonPropertyName("morning_done")] public bool MorningDone { get; set; }
+    [JsonPropertyName("evening_done")] public bool EveningDone { get; set; }
+    [JsonPropertyName("alerts_today")] public int AlertsToday { get; set; }
+    [JsonPropertyName("last_brief_text")] public string LastBriefText { get; set; } = string.Empty;
+    [JsonPropertyName("last_alert_text")] public string LastAlertText { get; set; } = string.Empty;
+}
+
+public sealed class DeviceProactiveTriggerResult
+{
+    [JsonPropertyName("ok")] public bool Ok { get; set; }
+    [JsonPropertyName("kind")] public string Kind { get; set; } = string.Empty;
+    [JsonPropertyName("text")] public string Text { get; set; } = string.Empty;
 }
 
 public sealed class DeviceVoiceConfig

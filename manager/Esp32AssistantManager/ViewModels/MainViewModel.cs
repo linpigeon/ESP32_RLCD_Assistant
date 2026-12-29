@@ -153,14 +153,12 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             if (page == "media")
             {
                 CurrentPage = "resources";
-                SelectedView = "media";
                 return;
             }
 
             if (page == "logs")
             {
                 CurrentPage = "diagnostics";
-                SelectedView = "overview";
                 return;
             }
 
@@ -170,16 +168,20 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             }
 
             CurrentPage = page;
-            SelectedView = page is "resources" or "quotas" or "ai" ? page : "overview";
         });
         SelectViewCommand = new RelayCommand<string>(view =>
         {
             if (view is not null && ValidViews.Contains(view))
             {
                 SelectedView = view;
+                SaveSettings(false);
             }
         });
-        ToggleRightPreviewViewCommand = new RelayCommand(() => SelectedView = SelectedView == "media" ? "resources" : "media");
+        ToggleRightPreviewViewCommand = new RelayCommand(() =>
+        {
+            SelectedView = SelectedView == "media" ? "resources" : "media";
+            SaveSettings(false);
+        });
         SelectConnectionModeCommand = new RelayCommand<string>(mode =>
         {
             if (mode is "udp" or "ble")
@@ -278,7 +280,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public string PageTitle => CurrentPage switch
     {
         "device" => "设备服务配置",
-        "schedules" => "日程与日历",
+        "schedules" => "云服务与日程",
         "storage" => "SD 存储与文件",
         "diagnostics" => "诊断与日志",
         "maintenance" => "固件维护",
@@ -292,7 +294,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public string PageSubtitle => CurrentPage switch
     {
         "device" => "管理天气、MQTT、NTP 和设备端模型额度，支持连通性 Ping 测试。",
-        "schedules" => "本地预览 ICS 日程，确认后上传并导入设备。",
+        "schedules" => "管理 UniversityToDo 云待办、云课表自动同步、SSE 实时云推送与本地 ICS 备用导入。",
         "storage" => "浏览、上传、下载和删除设备 SD 卡文件。",
         "diagnostics" => "查看 CPU、内存、任务与电源管理，并实时查看、过滤和导出设备日志。",
         "maintenance" => "上传应用固件、确认升级结果并重启设备。",
@@ -432,11 +434,46 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 OnPropertyChanged(nameof(ViewTitle));
                 OnPropertyChanged(nameof(ViewDescription));
                 OnPropertyChanged(nameof(RightPreviewToggleText));
+                OnPropertyChanged(nameof(SelectedDisplayCardIndex));
+                OnPropertyChanged(nameof(DisplayCardBadgeText));
             }
         }
     }
 
-    public string RightPreviewToggleText => SelectedView == "media" ? "切回资源预览" : "切到媒体预览";
+    public int SelectedDisplayCardIndex
+    {
+        get => _selectedView switch
+        {
+            "resources" => 0,
+            "media" => 1,
+            _ => 2
+        };
+        set
+        {
+            var nextView = value switch
+            {
+                0 => "resources",
+                1 => "media",
+                _ => "overview"
+            };
+            if (!string.Equals(_selectedView, nextView, StringComparison.Ordinal))
+            {
+                SelectedView = nextView;
+                SaveSettings(false);
+            }
+        }
+    }
+
+    public string DisplayCardBadgeText => _selectedView switch
+    {
+        "resources" => "固定资源",
+        "media" => "固定媒体",
+        "ai" => "AI 展开",
+        "quotas" => "额度视图",
+        _ => "自动切换"
+    };
+
+    public string RightPreviewToggleText => SelectedView == "media" ? "固定电脑资源" : "固定媒体播放";
 
     public string ViewTitle => SelectedView switch
     {

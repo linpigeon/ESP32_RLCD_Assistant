@@ -51,10 +51,12 @@
 #include "log_capture.h"
 #include "net_config.h"
 #include "net_services.h"
+#include "proactive_alert.h"
 #include "quota_client.h"
 #include "quota_config.h"
 #include "scheduler.h"
 #include "sd_log.h"
+#include "utodo_client.h"
 #include "voice_config.h"
 #include "voice_engine.h"
 #include "weather_client.h"
@@ -74,6 +76,8 @@ extern bool ui_request_weather_refresh(void) __attribute__((weak));
 
 /** 秒显示开关（弱符号，避免 app_core REQUIRES ui 形成组件环）。 */
 extern void ui_set_seconds_enabled(bool enabled) __attribute__((weak));
+extern void ui_schedule_set_mode(int mode) __attribute__((weak));
+extern int  ui_schedule_get_mode(void) __attribute__((weak));
 
 static const char *TAG = "web";
 
@@ -475,6 +479,7 @@ typedef struct {
     power_report_t         pr;
     sched_day_t            day;
     voice_runtime_status_t vst;
+    utodo_snapshot_t       utodo;
 } h_state_scratch_t;
 
 static const char *state_reset_reason_str(void)
@@ -709,6 +714,21 @@ static esp_err_t h_state(httpd_req_t *req)
     cJSON_AddStringToObject(vo, "state", sc->vst.state);
     cJSON_AddStringToObject(vo, "message", sc->vst.message);
     cJSON_AddNumberToObject(vo, "turns", (double)sc->vst.turns);
+
+    utodo_client_get_snapshot(&sc->utodo);
+    cJSON *ut = cJSON_AddObjectToObject(root, "utodo");
+    cJSON_AddBoolToObject(ut, "configured", sc->utodo.configured);
+    cJSON_AddBoolToObject(ut, "valid", sc->utodo.valid);
+    cJSON_AddBoolToObject(ut, "sse_online", sc->utodo.sse_online);
+    cJSON_AddBoolToObject(ut, "schedule_synced", sc->utodo.schedule_synced);
+    cJSON_AddNumberToObject(ut, "schedule_count", sc->utodo.schedule_count);
+    cJSON_AddNumberToObject(ut, "total_pending", sc->utodo.total_pending);
+    cJSON_AddNumberToObject(ut, "overdue", sc->utodo.overdue_count);
+    cJSON_AddNumberToObject(ut, "due_today", sc->utodo.due_today_count);
+    cJSON_AddNumberToObject(ut, "due_3d", sc->utodo.due_3d_count);
+    cJSON_AddNumberToObject(ut, "server_rev", sc->utodo.server_rev);
+    cJSON_AddStringToObject(ut, "last_err", sc->utodo.last_err);
+    cJSON_AddNumberToObject(ut, "mode", ui_schedule_get_mode ? ui_schedule_get_mode() : 0);
 
     free(sc);
     return send_json_obj(req, root, 200);
@@ -1348,6 +1368,402 @@ static esp_err_t h_quota_refresh(httpd_req_t *req)
     }
     cJSON_AddBoolToObject(resp, "ok", true);
     cJSON_AddBoolToObject(resp, "queued", true);
+    return send_json_obj(req, resp, 200);
+}
+
+/* ==========================================================================
+ * GET/POST /api/utodo/config、POST /api/utodo/pair、/sync、/mode
+ * ========================================================================== */
+static esp_err_t h_utodo_config_get(httpd_req_t *req)
+{
+    if (!web_auth_guard(req, false)) {
+        return ESP_OK;
+    }
+    utodo_config_t cfg;
+    utodo_client_get_config(&cfg);
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        return send_err(req, 500, "oom");
+    }
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddBoolToObject(root, "enabled", cfg.enabled);
+    cJSON_AddStringToObject(root, "server_url", cfg.server_url);
+    cJSON_AddBoolToObject(root, "token_set", cfg.token[0] != '\0');
+    cJSON_AddStringToObject(root, "device_id", cfg.device_id);
+    cJSON_AddNumberToObject(root, "interval_min", cfg.interval_min);
+    cJSON_AddBoolToObject(root, "push_tts", cfg.push_tts_enabled);
+    cJSON_AddBoolToObject(root, "schedule_sync", cfg.schedule_sync_enabled);
+    cJSON_AddNumberToObject(root, "dnd_start", cfg.dnd_start_hour);
+    cJSON_AddNumberToObject(root, "dnd_end", cfg.dnd_end_hour);
+    return send_json_obj(req, root, 200);
+}
+
+static esp_err_t h_utodo_config_post(httpd_req_t *req)
+{
+    if (!web_auth_guard(req, true)) {
+        return ESP_OK;
+    }
+    size_t len = 0;
+    char *body = read_body(req, WEB_CONFIG_BODY_MAX, &len);
+    if (body == NULL) {
+        return send_err(req, 400, "请求体为空或超过 4KB");
+    }
+    cJSON *root = cJSON_ParseWithLength(body, len);
+    free(body);
+    if (root == NULL) {
+        return send_err(req, 400, "JSON 解析失败");
+    }
+
+    utodo_config_t cfg;
+    utodo_client_get_config(&cfg);
+    bool ok = copy_field_checked(cfg.server_url, sizeof(cfg.server_url), root, "server_url") &&
+              apply_secret_field(cfg.token, sizeof(cfg.token), root, "token");
+    const cJSON *en = cJSON_GetObjectItemCaseSensitive(root, "enabled");
+    if (cJSON_IsBool(en)) {
+        cfg.enabled = cJSON_IsTrue(en);
+    } else if (en != NULL) {
+        ok = false;
+    }
+    const cJSON *iv = cJSON_GetObjectItemCaseSensitive(root, "interval_min");
+    if (cJSON_IsNumber(iv)) {
+        if (iv->valueint < 1 || iv->valueint > 120) {
+            ok = false;
+        } else {
+            cfg.interval_min = (uint16_t)iv->valueint;
+        }
+    } else if (iv != NULL) {
+        ok = false;
+    }
+    const cJSON *pt = cJSON_GetObjectItemCaseSensitive(root, "push_tts");
+    if (cJSON_IsBool(pt)) {
+        cfg.push_tts_enabled = cJSON_IsTrue(pt);
+    } else if (pt != NULL) {
+        ok = false;
+    }
+    const cJSON *ss = cJSON_GetObjectItemCaseSensitive(root, "schedule_sync");
+    if (cJSON_IsBool(ss)) {
+        cfg.schedule_sync_enabled = cJSON_IsTrue(ss);
+    } else if (ss != NULL) {
+        ok = false;
+    }
+    const cJSON *ds = cJSON_GetObjectItemCaseSensitive(root, "dnd_start");
+    if (cJSON_IsNumber(ds)) {
+        if (ds->valueint < 0 || ds->valueint > 23) ok = false;
+        else cfg.dnd_start_hour = (uint8_t)ds->valueint;
+    } else if (ds != NULL) {
+        ok = false;
+    }
+    const cJSON *de = cJSON_GetObjectItemCaseSensitive(root, "dnd_end");
+    if (cJSON_IsNumber(de)) {
+        if (de->valueint < 0 || de->valueint > 23) ok = false;
+        else cfg.dnd_end_hour = (uint8_t)de->valueint;
+    } else if (de != NULL) {
+        ok = false;
+    }
+    cJSON_Delete(root);
+
+    if (!ok || (cfg.server_url[0] != '\0' && !utodo_client_url_valid(cfg.server_url))) {
+        return send_err(req, 400, "云待办配置非法：地址须以 http:// 或 https:// 开头，周期 1~120 分钟");
+    }
+    if (utodo_client_save_config(&cfg) != ESP_OK) {
+        return send_err(req, 500, "保存云待办配置失败");
+    }
+    cJSON *resp = cJSON_CreateObject();
+    if (resp == NULL) {
+        return send_err(req, 500, "oom");
+    }
+    cJSON_AddBoolToObject(resp, "ok", true);
+    cJSON_AddBoolToObject(resp, "enabled", cfg.enabled);
+    cJSON_AddBoolToObject(resp, "token_set", cfg.token[0] != '\0');
+    cJSON_AddStringToObject(resp, "device_id", cfg.device_id);
+    return send_json_obj(req, resp, 200);
+}
+
+static esp_err_t h_utodo_pair_post(httpd_req_t *req)
+{
+    if (!web_auth_guard(req, true)) {
+        return ESP_OK;
+    }
+    size_t len = 0;
+    char *body = read_body(req, 1024, &len);
+    if (body == NULL) {
+        return send_err(req, 400, "请求体无效");
+    }
+    cJSON *root = cJSON_ParseWithLength(body, len);
+    free(body);
+    if (root == NULL) {
+        return send_err(req, 400, "JSON 解析失败");
+    }
+    char url[UTODO_URL_LEN] = { 0 };
+    char code[96] = { 0 };
+    const cJSON *ju = cJSON_GetObjectItemCaseSensitive(root, "server_url");
+    const cJSON *jc = cJSON_GetObjectItemCaseSensitive(root, "pair_code");
+    if (cJSON_IsString(ju)) (void)strlcpy(url, ju->valuestring, sizeof(url));
+    if (cJSON_IsString(jc)) (void)strlcpy(code, jc->valuestring, sizeof(code));
+    cJSON_Delete(root);
+
+    char err_msg[64] = { 0 };
+    if (utodo_client_pair(url, code, err_msg, sizeof(err_msg)) != ESP_OK) {
+        return send_err(req, 400, err_msg[0] ? err_msg : "配对失败");
+    }
+    utodo_config_t cfg;
+    utodo_client_get_config(&cfg);
+    cJSON *resp = cJSON_CreateObject();
+    if (resp == NULL) {
+        return send_err(req, 500, "oom");
+    }
+    cJSON_AddBoolToObject(resp, "ok", true);
+    cJSON_AddStringToObject(resp, "device_id", cfg.device_id);
+    cJSON_AddBoolToObject(resp, "token_set", cfg.token[0] != '\0');
+    return send_json_obj(req, resp, 200);
+}
+
+static esp_err_t h_utodo_sync_post(httpd_req_t *req)
+{
+    if (!web_auth_guard(req, true)) {
+        return ESP_OK;
+    }
+    char err_msg[64] = { 0 };
+    if (utodo_client_sync_now(err_msg, sizeof(err_msg)) != ESP_OK) {
+        return send_err(req, 502, err_msg[0] ? err_msg : "同步失败");
+    }
+    utodo_config_t cfg;
+    utodo_client_get_config(&cfg);
+    if (cfg.schedule_sync_enabled) {
+        (void)utodo_client_sync_schedule_now(NULL, 0);
+    }
+    utodo_snapshot_t *snap = web_alloc_scratch(sizeof(utodo_snapshot_t));
+    if (snap == NULL) {
+        return send_err(req, 500, "oom");
+    }
+    utodo_client_get_snapshot(snap);
+    cJSON *resp = cJSON_CreateObject();
+    if (resp == NULL) {
+        free(snap);
+        return send_err(req, 500, "oom");
+    }
+    cJSON_AddBoolToObject(resp, "ok", true);
+    cJSON_AddNumberToObject(resp, "total_pending", snap->total_pending);
+    cJSON_AddNumberToObject(resp, "overdue", snap->overdue_count);
+    cJSON_AddNumberToObject(resp, "due_today", snap->due_today_count);
+    cJSON_AddNumberToObject(resp, "schedule_count", snap->schedule_count);
+    cJSON_AddNumberToObject(resp, "server_rev", snap->server_rev);
+    free(snap);
+    return send_json_obj(req, resp, 200);
+}
+
+static esp_err_t h_utodo_mode_post(httpd_req_t *req)
+{
+    if (!web_auth_guard(req, true)) {
+        return ESP_OK;
+    }
+    size_t len = 0;
+    char *body = read_body(req, 256, &len);
+    int mode = -1;
+    if (body != NULL) {
+        cJSON *root = cJSON_ParseWithLength(body, len);
+        free(body);
+        if (root != NULL) {
+            const cJSON *jm = cJSON_GetObjectItemCaseSensitive(root, "mode");
+            if (cJSON_IsNumber(jm)) {
+                mode = jm->valueint;
+            } else if (cJSON_IsString(jm)) {
+                if (strcmp(jm->valuestring, "agenda") == 0) mode = 0;
+                else if (strcmp(jm->valuestring, "todo") == 0) mode = 1;
+                else if (strcmp(jm->valuestring, "month") == 0) mode = 2;
+            }
+            cJSON_Delete(root);
+        }
+    }
+    if (mode < 0 || mode > 2) {
+        const int cur = ui_schedule_get_mode ? ui_schedule_get_mode() : 0;
+        mode = (cur + 1) % 3;
+    }
+    if (ui_schedule_set_mode != NULL) {
+        ui_schedule_set_mode(mode);
+    }
+    cJSON *resp = cJSON_CreateObject();
+    if (resp == NULL) {
+        return send_err(req, 500, "oom");
+    }
+    cJSON_AddBoolToObject(resp, "ok", true);
+    cJSON_AddNumberToObject(resp, "mode", mode);
+    return send_json_obj(req, resp, 200);
+}
+
+static esp_err_t h_utodo_test_push_post(httpd_req_t *req)
+{
+    if (!web_auth_guard(req, true)) {
+        return ESP_OK;
+    }
+    char title[UTODO_ALERT_TITLE_LEN] = "云推送测试";
+    char text[UTODO_ALERT_BODY_LEN] = "弹窗提醒与语音播报联调正常";
+    size_t len = 0;
+    char *body = read_body(req, 512, &len);
+    if (body != NULL) {
+        cJSON *root = cJSON_ParseWithLength(body, len);
+        free(body);
+        if (root != NULL) {
+            const cJSON *jt = cJSON_GetObjectItemCaseSensitive(root, "title");
+            const cJSON *jb = cJSON_GetObjectItemCaseSensitive(root, "body");
+            if (cJSON_IsString(jt) && jt->valuestring[0]) (void)strlcpy(title, jt->valuestring, sizeof(title));
+            if (cJSON_IsString(jb) && jb->valuestring[0]) (void)strlcpy(text, jb->valuestring, sizeof(text));
+            cJSON_Delete(root);
+        }
+    }
+    utodo_client_trigger_test_push(title, text);
+    cJSON *resp = cJSON_CreateObject();
+    if (resp == NULL) {
+        return send_err(req, 500, "oom");
+    }
+    cJSON_AddBoolToObject(resp, "ok", true);
+    return send_json_obj(req, resp, 200);
+}
+
+/* ==========================================================================
+ * GET/POST /api/proactive/config、POST /api/proactive/brief
+ * ========================================================================== */
+static esp_err_t h_proactive_config_get(httpd_req_t *req)
+{
+    if (!web_auth_guard(req, false)) {
+        return ESP_OK;
+    }
+    proactive_config_t cfg;
+    proactive_status_t st;
+    proactive_alert_get_config(&cfg);
+    proactive_alert_get_status(&st);
+
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        return send_err(req, 500, "oom");
+    }
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddBoolToObject(root, "morning_enabled", cfg.morning_enabled);
+    cJSON_AddNumberToObject(root, "morning_hour", cfg.morning_hour);
+    cJSON_AddNumberToObject(root, "morning_min", cfg.morning_min);
+    cJSON_AddBoolToObject(root, "evening_enabled", cfg.evening_enabled);
+    cJSON_AddNumberToObject(root, "evening_hour", cfg.evening_hour);
+    cJSON_AddNumberToObject(root, "evening_min", cfg.evening_min);
+    cJSON_AddBoolToObject(root, "alert_weather", cfg.alert_weather);
+    cJSON_AddBoolToObject(root, "alert_elec", cfg.alert_elec);
+    cJSON_AddNumberToObject(root, "elec_low_kwh", cfg.elec_low_kwh);
+    cJSON_AddBoolToObject(root, "alert_battery", cfg.alert_battery);
+    cJSON_AddNumberToObject(root, "battery_low_pct", cfg.battery_low_pct);
+    cJSON_AddBoolToObject(root, "alert_indoor", cfg.alert_indoor);
+    cJSON_AddBoolToObject(root, "tts_enabled", cfg.tts_enabled);
+    cJSON_AddNumberToObject(root, "dnd_start", cfg.dnd_start_hour);
+    cJSON_AddNumberToObject(root, "dnd_end", cfg.dnd_end_hour);
+
+    cJSON *rt = cJSON_AddObjectToObject(root, "runtime");
+    cJSON_AddBoolToObject(rt, "morning_done", st.morning_done_today);
+    cJSON_AddBoolToObject(rt, "evening_done", st.evening_done_today);
+    cJSON_AddNumberToObject(rt, "alerts_today", st.alerts_today);
+    cJSON_AddNumberToObject(rt, "last_brief_at", (double)st.last_brief_at);
+    cJSON_AddNumberToObject(rt, "last_alert_at", (double)st.last_alert_at);
+    cJSON_AddStringToObject(rt, "last_brief_text", st.last_brief_text);
+    cJSON_AddStringToObject(rt, "last_alert_text", st.last_alert_text);
+    return send_json_obj(req, root, 200);
+}
+
+static esp_err_t h_proactive_config_post(httpd_req_t *req)
+{
+    if (!web_auth_guard(req, true)) {
+        return ESP_OK;
+    }
+    size_t len = 0;
+    char *body = read_body(req, 1024, &len);
+    if (body == NULL) {
+        return send_err(req, 400, "请求体为空或过大");
+    }
+    cJSON *root = cJSON_ParseWithLength(body, len);
+    free(body);
+    if (!cJSON_IsObject(root)) {
+        cJSON_Delete(root);
+        return send_err(req, 400, "无效 JSON");
+    }
+
+    proactive_config_t cfg;
+    proactive_alert_get_config(&cfg);
+
+    const cJSON *j = NULL;
+    if ((j = cJSON_GetObjectItemCaseSensitive(root, "morning_enabled")) && cJSON_IsBool(j)) cfg.morning_enabled = cJSON_IsTrue(j);
+    if ((j = cJSON_GetObjectItemCaseSensitive(root, "morning_hour")) && cJSON_IsNumber(j))   cfg.morning_hour = (uint8_t)j->valueint;
+    if ((j = cJSON_GetObjectItemCaseSensitive(root, "morning_min")) && cJSON_IsNumber(j))    cfg.morning_min = (uint8_t)j->valueint;
+    if ((j = cJSON_GetObjectItemCaseSensitive(root, "evening_enabled")) && cJSON_IsBool(j)) cfg.evening_enabled = cJSON_IsTrue(j);
+    if ((j = cJSON_GetObjectItemCaseSensitive(root, "evening_hour")) && cJSON_IsNumber(j))   cfg.evening_hour = (uint8_t)j->valueint;
+    if ((j = cJSON_GetObjectItemCaseSensitive(root, "evening_min")) && cJSON_IsNumber(j))    cfg.evening_min = (uint8_t)j->valueint;
+    if ((j = cJSON_GetObjectItemCaseSensitive(root, "alert_weather")) && cJSON_IsBool(j))   cfg.alert_weather = cJSON_IsTrue(j);
+    if ((j = cJSON_GetObjectItemCaseSensitive(root, "alert_elec")) && cJSON_IsBool(j))      cfg.alert_elec = cJSON_IsTrue(j);
+    if ((j = cJSON_GetObjectItemCaseSensitive(root, "elec_low_kwh")) && cJSON_IsNumber(j))  cfg.elec_low_kwh = (uint16_t)(j->valueint < 0 ? 0 : j->valueint);
+    if ((j = cJSON_GetObjectItemCaseSensitive(root, "alert_battery")) && cJSON_IsBool(j))   cfg.alert_battery = cJSON_IsTrue(j);
+    if ((j = cJSON_GetObjectItemCaseSensitive(root, "battery_low_pct")) && cJSON_IsNumber(j)) cfg.battery_low_pct = (uint8_t)j->valueint;
+    if ((j = cJSON_GetObjectItemCaseSensitive(root, "alert_indoor")) && cJSON_IsBool(j))    cfg.alert_indoor = cJSON_IsTrue(j);
+    if ((j = cJSON_GetObjectItemCaseSensitive(root, "tts_enabled")) && cJSON_IsBool(j))     cfg.tts_enabled = cJSON_IsTrue(j);
+    if ((j = cJSON_GetObjectItemCaseSensitive(root, "dnd_start")) && cJSON_IsNumber(j))     cfg.dnd_start_hour = (uint8_t)j->valueint;
+    if ((j = cJSON_GetObjectItemCaseSensitive(root, "dnd_end")) && cJSON_IsNumber(j))       cfg.dnd_end_hour = (uint8_t)j->valueint;
+    cJSON_Delete(root);
+
+    const esp_err_t err = proactive_alert_save_config(&cfg);
+    if (err != ESP_OK) {
+        return send_err(req, 500, "保存主动简报配置失败");
+    }
+    cJSON *resp = cJSON_CreateObject();
+    if (resp == NULL) {
+        return send_err(req, 500, "oom");
+    }
+    cJSON_AddBoolToObject(resp, "ok", true);
+    return send_json_obj(req, resp, 200);
+}
+
+static esp_err_t h_proactive_brief_post(httpd_req_t *req)
+{
+    if (!web_auth_guard(req, true)) {
+        return ESP_OK;
+    }
+    char kind_str[24] = "auto";
+    size_t len = 0;
+    char *body = read_body(req, 256, &len);
+    if (body != NULL) {
+        cJSON *root = cJSON_ParseWithLength(body, len);
+        free(body);
+        if (root != NULL) {
+            const cJSON *jk = cJSON_GetObjectItemCaseSensitive(root, "kind");
+            if (cJSON_IsString(jk) && jk->valuestring[0]) {
+                (void)strlcpy(kind_str, jk->valuestring, sizeof(kind_str));
+            }
+            cJSON_Delete(root);
+        }
+    }
+
+    char *spoken = heap_caps_calloc(1, PROACTIVE_TEXT_LEN, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (spoken == NULL) {
+        return send_err(req, 500, "oom");
+    }
+
+    esp_err_t err = ESP_OK;
+    if (strcmp(kind_str, "test_alert") == 0) {
+        err = proactive_alert_trigger_test_alert(spoken, PROACTIVE_TEXT_LEN);
+    } else {
+        proactive_brief_kind_t k = PROACTIVE_BRIEF_AUTO;
+        if (strcmp(kind_str, "morning") == 0) k = PROACTIVE_BRIEF_MORNING;
+        else if (strcmp(kind_str, "evening") == 0) k = PROACTIVE_BRIEF_EVENING;
+        err = proactive_alert_trigger_brief(k, true, spoken, PROACTIVE_TEXT_LEN);
+    }
+
+    if (err != ESP_OK) {
+        heap_caps_free(spoken);
+        return send_err(req, 503, "时间尚未同步或模块未就绪");
+    }
+
+    cJSON *resp = cJSON_CreateObject();
+    if (resp == NULL) {
+        heap_caps_free(spoken);
+        return send_err(req, 500, "oom");
+    }
+    cJSON_AddBoolToObject(resp, "ok", true);
+    cJSON_AddStringToObject(resp, "kind", kind_str);
+    cJSON_AddStringToObject(resp, "text", spoken);
+    heap_caps_free(spoken);
     return send_json_obj(req, resp, 200);
 }
 
@@ -3457,6 +3873,15 @@ static const httpd_uri_t s_uris[] = {
     { .uri = "/api/quota",     .method = HTTP_GET,  .handler = h_quota_get,   .user_ctx = NULL },
     { .uri = "/api/quota",     .method = HTTP_POST, .handler = h_quota_post,  .user_ctx = NULL },
     { .uri = "/api/quota/refresh", .method = HTTP_POST, .handler = h_quota_refresh, .user_ctx = NULL },
+    { .uri = "/api/utodo/config", .method = HTTP_GET,  .handler = h_utodo_config_get,  .user_ctx = NULL },
+    { .uri = "/api/utodo/config", .method = HTTP_POST, .handler = h_utodo_config_post, .user_ctx = NULL },
+    { .uri = "/api/utodo/pair",   .method = HTTP_POST, .handler = h_utodo_pair_post,   .user_ctx = NULL },
+    { .uri = "/api/utodo/sync",   .method = HTTP_POST, .handler = h_utodo_sync_post,   .user_ctx = NULL },
+    { .uri = "/api/utodo/mode",   .method = HTTP_POST, .handler = h_utodo_mode_post,   .user_ctx = NULL },
+    { .uri = "/api/utodo/test_push", .method = HTTP_POST, .handler = h_utodo_test_push_post, .user_ctx = NULL },
+    { .uri = "/api/proactive/config", .method = HTTP_GET,  .handler = h_proactive_config_get,  .user_ctx = NULL },
+    { .uri = "/api/proactive/config", .method = HTTP_POST, .handler = h_proactive_config_post, .user_ctx = NULL },
+    { .uri = "/api/proactive/brief",  .method = HTTP_POST, .handler = h_proactive_brief_post,  .user_ctx = NULL },
     { .uri = "/api/voice/config", .method = HTTP_GET,  .handler = h_voice_config_get,  .user_ctx = NULL },
     { .uri = "/api/voice/config", .method = HTTP_POST, .handler = h_voice_config_post, .user_ctx = NULL },
     { .uri = "/api/voice/clear",  .method = HTTP_POST, .handler = h_voice_clear_post,  .user_ctx = NULL },

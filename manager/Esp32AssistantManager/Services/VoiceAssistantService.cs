@@ -570,14 +570,20 @@ public sealed class VoiceAssistantService : IAsyncDisposable
 
     private void ScheduleIdleTimeout(TimeSpan delay, CancellationToken sessionToken)
     {
-        CancelIdleTimeout();
         if (delay <= TimeSpan.Zero || !_active)
         {
+            CancelIdleTimeout();
             return;
         }
 
         var cts = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
-        _idleTimeoutCancellation = cts;
+        var previous = Interlocked.Exchange(ref _idleTimeoutCancellation, cts);
+        if (previous is not null)
+        {
+            try { previous.Cancel(); } catch (ObjectDisposedException) { }
+            previous.Dispose();
+        }
+
         var expectedDeadline = _awakeUntil;
         _ = Task.Run(async () =>
         {
@@ -592,6 +598,13 @@ public sealed class VoiceAssistantService : IAsyncDisposable
             }
             catch (OperationCanceledException)
             {
+            }
+            finally
+            {
+                if (Interlocked.CompareExchange(ref _idleTimeoutCancellation, null, cts) == cts)
+                {
+                    cts.Dispose();
+                }
             }
         }, CancellationToken.None);
     }

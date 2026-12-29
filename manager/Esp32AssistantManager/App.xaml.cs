@@ -1,5 +1,7 @@
 using System.Threading;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
 using Esp32AssistantManager.ViewModels;
 
 namespace Esp32AssistantManager;
@@ -36,6 +38,9 @@ public partial class App : Application
         }
 
         base.OnStartup(e);
+        // 规避部分核显（如 Intel D3D9）驱动在 WPF DropShadowEffect 下持续泄漏离屏纹理内存的问题，
+        // 同时将启动私有内存与线程数大幅降低，界面呈现与功能保持一致。
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
         _viewModel = new MainViewModel();
         _mainWindow = new MainWindow(_viewModel);
         MainWindow = _mainWindow;

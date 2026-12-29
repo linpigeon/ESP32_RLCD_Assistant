@@ -183,17 +183,18 @@ extern "C" {
 #define CLOCK_ALERT_H       18
 
 #define CLOCK_SPLIT_X       136     /* 时间区与天气区竖向分栏线 */
-#define CLOCK_WX_X          139     /* 天气区起点（139..227 = 88px，支撑 14px 天气/风力/温差湿度） */
+#define CLOCK_WX_X          139     /* 天气区起点（139..227 = 88px，方案 B 放大字体版） */
 #define CLOCK_WX_W          88
 #define CLOCK_WX_ICON_X     140
-#define CLOCK_WX_ICON_Y     7       /* 22x22 天气图标 */
+#define CLOCK_WX_ICON_Y     3       /* 22x22 天气图标 */
 #define CLOCK_TEMP_X        164     /* 18px 粗体温度 */
-#define CLOCK_TEMP_Y        10
-#define CLOCK_CITY_X        139     /* 城市名（12px，右对齐） */
-#define CLOCK_CITY_Y        13
+#define CLOCK_TEMP_Y        7
+#define CLOCK_CITY_X        139     /* 城市名（14px 优先，超宽降 12px，右对齐） */
+#define CLOCK_CITY_Y        10
 #define CLOCK_CITY_W        88
-#define CLOCK_WX_TXT_Y      38      /* 天气状况 + 风力（14px 优先，超宽自动降 12px） */
-#define CLOCK_WX_SUB_Y      63      /* 气温范围 + 湿度（14px 优先，超宽自动降 12px） */
+#define CLOCK_WX_TXT_Y      28      /* 天气·风力（14px 优先，超宽降 12px/11px） */
+#define CLOCK_WX_BAR_Y      47      /* 今日气温刻度条行：12px 最低温 [━━●━━] 最高温 */
+#define CLOCK_WX_SUB_Y      67      /* 底行：左 [水滴]14px 湿度% + 右 12px 体感温度 */
 
 /* --- 右栏内部（146 x 259，内框 144 x 257） --- */
 #define SCHED_HEAD_H        40
@@ -218,23 +219,23 @@ extern "C" {
 #define SCHED_BAN_RIGHT_X   134
 #define SCHED_BAN_RIGHT_Y   6
 
-/* 日程卡片：134 x 46（左 3px 强调条 + 起止时间列 + 竖线 + 90px 标题/地点） */
-#define SCHED_CARD_X        5
-#define SCHED_CARD_W        134
+/* 日程卡片：138 x 46（左 3px 强调条 + 28px 起止时间列 + 竖线 + 100px 标题/地点） */
+#define SCHED_CARD_X        3
+#define SCHED_CARD_W        138
 #define SCHED_CARD_H        46
 #define SCHED_CARD_GAP      6
 #define SCHED_CARD_RADIUS   4
 #define SCHED_CARD_MAX      3
-#define SCHED_CARD_TIME_X   4       /* 相对卡片内框 */
+#define SCHED_CARD_TIME_X   3       /* 相对卡片内框（内宽 136） */
 #define SCHED_CARD_TIME_W   28
 #define SCHED_CARD_T0_Y     7
 #define SCHED_CARD_T1_Y     27
-#define SCHED_CARD_SPLIT_X  34      /* 时间列与内容区竖分隔线（相对卡片内框） */
-#define SCHED_CARD_TITLE_X  38      /* 相对卡片内框（38..129 = 91px，完整容纳 8 字地点） */
+#define SCHED_CARD_SPLIT_X  32      /* 时间列与内容区竖分隔线（相对卡片内框） */
+#define SCHED_CARD_TITLE_X  35      /* 相对卡片内框（35..135 = 100px，完整容纳 6~9 字课名） */
 #define SCHED_CARD_TITLE_Y  6
-#define SCHED_CARD_TITLE_W  91
+#define SCHED_CARD_TITLE_W  100
 #define SCHED_CARD_LOC_Y    26
-#define SCHED_CARD_LOC_W    91
+#define SCHED_CARD_LOC_W    100
 #define SCHED_CARD_LOC_SPACE 0
 
 #define SCHED_FOOT_H        19      /* 底部提示带 */

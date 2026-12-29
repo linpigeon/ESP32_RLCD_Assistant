@@ -116,10 +116,15 @@ public sealed class Esp32AudioService : IDisposable
                 }
             }
 
+            using var readyDelayCts = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token);
             var ready = await Task.WhenAny(
                 _firstFrame.Task,
-                Task.Delay(TimeSpan.FromSeconds(6), cancellation.Token)).ConfigureAwait(false);
-            if (ready != _firstFrame.Task)
+                Task.Delay(TimeSpan.FromSeconds(6), readyDelayCts.Token)).ConfigureAwait(false);
+            if (ready == _firstFrame.Task)
+            {
+                await readyDelayCts.CancelAsync().ConfigureAwait(false);
+            }
+            else
             {
                 throw new InvalidOperationException("未收到 ESP32 音频，请确认新固件、设备 UDP 地址和 6000 端口。音频需要 UDP，不能经 BLE 传输。");
             }
@@ -522,10 +527,15 @@ public sealed class Esp32AudioService : IDisposable
         {
             var packet = CreateSignedControlPacket(WakeEvent, seq, _tokenKey);
             await udp.SendAsync(packet, cancellationToken).ConfigureAwait(false);
+            using var ackDelayCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             var completed = await Task.WhenAny(
                 ackTcs.Task,
-                Task.Delay(ackTimeoutMs, cancellationToken)).ConfigureAwait(false);
-            acked = completed == ackTcs.Task && await ackTcs.Task.ConfigureAwait(false);
+                Task.Delay(ackTimeoutMs, ackDelayCts.Token)).ConfigureAwait(false);
+            if (completed == ackTcs.Task)
+            {
+                await ackDelayCts.CancelAsync().ConfigureAwait(false);
+                acked = await ackTcs.Task.ConfigureAwait(false);
+            }
         }
         finally
         {

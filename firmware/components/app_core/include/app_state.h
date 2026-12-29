@@ -384,6 +384,9 @@ void app_state_weather_commit(const app_weather_t *w);
  */
 void app_state_elec_commit(const app_elec_t *e);
 
+/** @brief 阈值变更后立即按新阈值刷新当前电费的 low 标志并触发重绘。 */
+void app_state_elec_refresh_low(float low_kwh);
+
 /** @brief 标记电费 MQTT 链路是否在线（只影响日志/诊断，不影响显示）。 */
 void app_state_elec_link(bool up);
 

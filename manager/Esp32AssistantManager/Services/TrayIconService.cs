@@ -11,6 +11,7 @@ public sealed class TrayIconService : IDisposable
     private readonly NotifyIcon _notifyIcon;
     private readonly ContextMenuStrip _contextMenu;
     private readonly ToolStripMenuItem _toggleAutoPushItem;
+    private readonly Font _restoreItemFont;
     private readonly Icon _trayIcon;
     private readonly Func<bool> _isAutoPushRunning;
     private bool _minimizedHintShown;
@@ -30,7 +31,8 @@ public sealed class TrayIconService : IDisposable
         _contextMenu = new ContextMenuStrip();
 
         var restoreItem = new ToolStripMenuItem("显示主窗口", null, (_, _) => onRestore());
-        restoreItem.Font = new Font(restoreItem.Font, FontStyle.Bold);
+        _restoreItemFont = new Font(restoreItem.Font, FontStyle.Bold);
+        restoreItem.Font = _restoreItemFont;
 
         _toggleAutoPushItem = new ToolStripMenuItem("连接设备（开启遥测）", null, (_, _) => onToggleAutoPush());
         var sendNowItem = new ToolStripMenuItem("立即推送一次", null, (_, _) => onSendNow());
@@ -100,6 +102,7 @@ public sealed class TrayIconService : IDisposable
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
         _contextMenu.Dispose();
+        _restoreItemFont.Dispose();
         _trayIcon.Dispose();
     }
 

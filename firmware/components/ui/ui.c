@@ -219,6 +219,31 @@ void ui_schedule_calendar_toggle(void)
     bsp_lvgl_unlock();
 }
 
+void ui_schedule_set_mode(int mode)
+{
+    if (mode < 0 || mode > 2) {
+        return;
+    }
+    if (!bsp_lvgl_lock(100)) {
+        return;
+    }
+    view_schedule_set_mode((sched_view_mode_t)mode);
+    if (s_ui_timer != NULL) {
+        lv_timer_ready(s_ui_timer);
+    }
+    bsp_lvgl_unlock();
+}
+
+int ui_schedule_get_mode(void)
+{
+    return (int)view_schedule_get_mode();
+}
+
+void ui_schedule_mark_dirty(void)
+{
+    view_schedule_mark_dirty();
+}
+
 void ui_refresh_now(void)
 {
     /* 将重绘派发给 lvgl 渲染任务的定时器，避免按键等小栈任务（4 KB）

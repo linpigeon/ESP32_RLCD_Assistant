@@ -112,6 +112,183 @@ public sealed class DeviceHttpClient : IDisposable
     public Task TestDeviceWakeSoundAsync(CancellationToken cancellationToken) =>
         PostJsonAsync("/api/voice/test_wake", new { }, cancellationToken);
 
+    public Task<DeviceUtodoConfig> GetUtodoConfigAsync(CancellationToken cancellationToken) =>
+        GetJsonAsync<DeviceUtodoConfig>("/api/utodo/config", true, cancellationToken);
+
+    public async Task SaveUtodoConfigAsync(DeviceUtodoConfig config, bool clearToken, CancellationToken cancellationToken)
+    {
+        var body = new Dictionary<string, object?>
+        {
+            ["enabled"] = config.Enabled,
+            ["server_url"] = config.ServerUrl.Trim(),
+            ["interval_min"] = Math.Clamp(config.IntervalMin, 1, 120),
+            ["push_tts"] = config.PushTts,
+            ["schedule_sync"] = config.ScheduleSync,
+            ["dnd_start"] = Math.Clamp(config.DndStart, 0, 23),
+            ["dnd_end"] = Math.Clamp(config.DndEnd, 0, 23)
+        };
+        AddSecret(body, "token", config.Token, clearToken);
+        await PostJsonAsync("/api/utodo/config", body, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task PairUtodoAsync(string serverUrl, string pairCode, CancellationToken cancellationToken) =>
+        PostJsonAsync("/api/utodo/pair", new
+        {
+            server_url = serverUrl.Trim(),
+            pair_code = pairCode.Trim()
+        }, cancellationToken);
+
+    public async Task<UtodoCloudLoginResult> LoginUtodoCloudAsync(
+        string serverUrl,
+        string username,
+        string password,
+        string? deviceId,
+        CancellationToken cancellationToken)
+    {
+        var cleanUrl = serverUrl.Trim().TrimEnd('/');
+        if (!Uri.TryCreate(cleanUrl, UriKind.Absolute, out var baseUri) ||
+            (baseUri.Scheme != Uri.UriSchemeHttp && baseUri.Scheme != Uri.UriSchemeHttps) ||
+            string.IsNullOrEmpty(baseUri.Host) || !string.IsNullOrEmpty(baseUri.UserInfo))
+        {
+            throw new ArgumentException("Cloud Server 地址必须是有效的 http:// 或 https:// 地址。");
+        }
+
+        var cleanUser = username.Trim();
+        if (string.IsNullOrWhiteSpace(cleanUser) || string.IsNullOrEmpty(password))
+        {
+            throw new ArgumentException("请填写 UniversityToDo 账号和密码。");
+        }
+
+        var payload = new Dictionary<string, object?>
+        {
+            ["username"] = cleanUser,
+            ["password"] = password,
+            ["deviceName"] = "ESP32-S3-RLCD",
+            ["platform"] = "esp32",
+            ["osInfo"] = "ESP-IDF 6.1",
+            ["appVersion"] = "1.1.0"
+        };
+        var cleanDeviceId = deviceId?.Trim();
+        if (!string.IsNullOrWhiteSpace(cleanDeviceId) && cleanDeviceId != "--")
+        {
+            payload["deviceId"] = cleanDeviceId;
+        }
+
+        var loginUri = new Uri(new Uri(cleanUrl + "/"), "v1/auth/login");
+        using var request = new HttpRequestMessage(HttpMethod.Post, loginUri)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(payload, JsonOptions), Encoding.UTF8, "application/json")
+        };
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new DeviceApiException("连接 Cloud Server 超时，请检查云端地址和网络连接。", exception);
+        }
+        catch (HttpRequestException exception)
+        {
+            throw new DeviceApiException($"无法连接 Cloud Server：{exception.Message}", exception);
+        }
+
+        using (response)
+        {
+            var body = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new DeviceApiException($"云端登录失败（HTTP {(int)response.StatusCode}）：{ExtractError(body)}");
+            }
+
+            using var json = ParseJson(body, "/v1/auth/login");
+            var root = json.RootElement;
+            if (root.TryGetProperty("ok", out var okEl) && okEl.ValueKind == JsonValueKind.False)
+            {
+                throw new DeviceApiException($"云端登录失败：{ReadError(root)}");
+            }
+
+            var token = root.TryGetProperty("token", out var tokenEl) && tokenEl.ValueKind == JsonValueKind.String
+                ? tokenEl.GetString() ?? string.Empty
+                : string.Empty;
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                throw new DeviceApiException("云端登录响应缺少设备令牌（token）。");
+            }
+
+            var userId = root.TryGetProperty("userId", out var uidEl) && uidEl.ValueKind == JsonValueKind.String
+                ? uidEl.GetString() ?? cleanUser
+                : cleanUser;
+            var displayName = root.TryGetProperty("displayName", out var dnEl) && dnEl.ValueKind == JsonValueKind.String
+                ? dnEl.GetString() ?? string.Empty
+                : string.Empty;
+            var resolvedDeviceId = cleanDeviceId ?? string.Empty;
+            if (root.TryGetProperty("device", out var devEl) && devEl.ValueKind == JsonValueKind.Object &&
+                devEl.TryGetProperty("deviceId", out var didEl) && didEl.ValueKind == JsonValueKind.String)
+            {
+                resolvedDeviceId = didEl.GetString() ?? resolvedDeviceId;
+            }
+
+            return new UtodoCloudLoginResult
+            {
+                Token = token,
+                UserId = userId,
+                DisplayName = displayName,
+                DeviceId = resolvedDeviceId
+            };
+        }
+    }
+
+    public async Task<DeviceUtodoSyncResult> SyncUtodoAsync(CancellationToken cancellationToken)
+    {
+        var response = await SendAndReadAsync(new HttpRequestMessage(HttpMethod.Post, "/api/utodo/sync")
+        {
+            Content = new StringContent("{}", Encoding.UTF8, "application/json")
+        }, true, cancellationToken).ConfigureAwait(false);
+        return JsonSerializer.Deserialize<DeviceUtodoSyncResult>(response, JsonOptions) ?? new DeviceUtodoSyncResult { Ok = true };
+    }
+
+    public Task SetUtodoModeAsync(string mode, CancellationToken cancellationToken) =>
+        PostJsonAsync("/api/utodo/mode", new { mode }, cancellationToken);
+
+    public Task TestUtodoPushAsync(string title, string body, CancellationToken cancellationToken) =>
+        PostJsonAsync("/api/utodo/test_push", new { title, body }, cancellationToken);
+
+    public Task<DeviceProactiveConfig> GetProactiveConfigAsync(CancellationToken cancellationToken) =>
+        GetJsonAsync<DeviceProactiveConfig>("/api/proactive/config", true, cancellationToken);
+
+    public Task SaveProactiveConfigAsync(DeviceProactiveConfig config, CancellationToken cancellationToken) =>
+        PostJsonAsync("/api/proactive/config", new
+        {
+            morning_enabled = config.MorningEnabled,
+            morning_hour = Math.Clamp(config.MorningHour, 0, 23),
+            morning_min = Math.Clamp(config.MorningMin, 0, 59),
+            evening_enabled = config.EveningEnabled,
+            evening_hour = Math.Clamp(config.EveningHour, 0, 23),
+            evening_min = Math.Clamp(config.EveningMin, 0, 59),
+            alert_weather = config.AlertWeather,
+            alert_elec = config.AlertElec,
+            elec_low_kwh = Math.Clamp(config.ElecLowKwh, 0, 200),
+            alert_battery = config.AlertBattery,
+            battery_low_pct = Math.Clamp(config.BatteryLowPct, 5, 50),
+            alert_indoor = config.AlertIndoor,
+            tts_enabled = config.TtsEnabled,
+            dnd_start = Math.Clamp(config.DndStart, 0, 23),
+            dnd_end = Math.Clamp(config.DndEnd, 0, 23)
+        }, cancellationToken);
+
+    public async Task<DeviceProactiveTriggerResult> TriggerProactiveAsync(string kind, CancellationToken cancellationToken)
+    {
+        var response = await SendAndReadAsync(new HttpRequestMessage(HttpMethod.Post, "/api/proactive/brief")
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new { kind }, JsonOptions), Encoding.UTF8, "application/json")
+        }, true, cancellationToken).ConfigureAwait(false);
+        return JsonSerializer.Deserialize<DeviceProactiveTriggerResult>(response, JsonOptions) ?? new DeviceProactiveTriggerResult { Ok = true, Kind = kind };
+    }
+
     public Task<string> GetLogsAsync(bool sdCard, CancellationToken cancellationToken) =>
         GetTextAsync(sdCard ? "/api/sd/log?tail=16384" : "/api/logs?tail=16384", true, cancellationToken);
 
@@ -332,11 +509,17 @@ public sealed class DeviceHttpClient : IDisposable
             var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                var statusCode = response.StatusCode;
-                var server = response.Headers.Server.ToString();
-                response.Dispose();
-                throw new DeviceApiException($"请求 {request.RequestUri.PathAndQuery} 返回 HTTP {(int)statusCode}：{ExtractError(body)}{(string.IsNullOrWhiteSpace(server) ? string.Empty : $" Server={server}")}");
+                try
+                {
+                    var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                    var statusCode = response.StatusCode;
+                    var server = response.Headers.Server.ToString();
+                    throw new DeviceApiException($"请求 {request.RequestUri.PathAndQuery} 返回 HTTP {(int)statusCode}：{ExtractError(body)}{(string.IsNullOrWhiteSpace(server) ? string.Empty : $" Server={server}")}");
+                }
+                finally
+                {
+                    response.Dispose();
+                }
             }
             return response;
         }

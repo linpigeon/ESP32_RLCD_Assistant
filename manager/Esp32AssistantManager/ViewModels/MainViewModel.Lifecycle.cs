@@ -13,7 +13,9 @@ public sealed partial class MainViewModel
         _sampleTimer.Stop();
         _mediaTimer.Stop();
         _geminiPollTimer?.Stop();
+        _mediaMonitor.MediaChanged -= OnMediaMonitorChanged;
         _voiceAssistant.StateChanged -= OnVoiceStateChanged;
+        _voiceAssistant.DiagnosticLogged -= OnVoiceDiagnosticLogged;
         _autoCancellation?.Cancel();
         _disposeCancellation.Cancel();
         if (_autoTask is not null)
@@ -50,6 +52,7 @@ public sealed partial class MainViewModel
         }
 
         await Device.DisposeAsync().ConfigureAwait(false);
+        _mediaMonitor.Dispose();
         _hostClient.Dispose();
         _quotaService.Dispose();
         _agyQuotaService.Dispose();

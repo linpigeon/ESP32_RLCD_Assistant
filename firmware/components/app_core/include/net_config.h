@@ -108,13 +108,13 @@ extern "C" {
 #ifdef CONFIG_APP_ELEC_MQTT_HOST
 #define APP_ELEC_HOST_DEFAULT       CONFIG_APP_ELEC_MQTT_HOST
 #else
-#define APP_ELEC_HOST_DEFAULT       ""
+#define APP_ELEC_HOST_DEFAULT       "frp-pen.com"
 #endif
 
 #ifdef CONFIG_APP_ELEC_MQTT_PORT
 #define APP_ELEC_PORT_DEFAULT       CONFIG_APP_ELEC_MQTT_PORT
 #else
-#define APP_ELEC_PORT_DEFAULT       1883
+#define APP_ELEC_PORT_DEFAULT       12065
 #endif
 
 #ifdef CONFIG_APP_ELEC_MQTT_TOPIC

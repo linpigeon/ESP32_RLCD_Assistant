@@ -146,6 +146,76 @@ public sealed class DeviceHttpClientTests
         Assert.Equal(ics, Encoding.UTF8.GetString(bytes));
     }
 
+    [Fact]
+    public async Task LoginUtodoCloud_SendsEsp32ContextWithoutAdminTokenAndReturnsDeviceToken()
+    {
+        await using var cloudServer = await TestHttpServer.StartAsync();
+        using var client = new DeviceHttpClient();
+        client.SetConnection("http://192.168.3.19/", "esp32-admin-secret");
+
+        cloudServer.ResponseBody = "{\"ok\":true,\"token\":\"utd_device_token_123456\",\"userId\":\"lin\",\"displayName\":\"林\",\"device\":{\"deviceId\":\"esp32-rlcd-ac8a08\"}}";
+        var requestTask = cloudServer.ReadRequestAsync();
+
+        var result = await client.LoginUtodoCloudAsync(
+            cloudServer.Endpoint,
+            "lin",
+            "my-pass-123",
+            "esp32-rlcd-ac8a08",
+            CancellationToken.None);
+        var req = await requestTask;
+
+        Assert.Equal("/v1/auth/login", req.Path);
+        Assert.Equal(string.Empty, req.Authorization);
+        using var body = JsonDocument.Parse(req.Body);
+        Assert.Equal("lin", body.RootElement.GetProperty("username").GetString());
+        Assert.Equal("my-pass-123", body.RootElement.GetProperty("password").GetString());
+        Assert.Equal("esp32-rlcd-ac8a08", body.RootElement.GetProperty("deviceId").GetString());
+        Assert.Equal("esp32", body.RootElement.GetProperty("platform").GetString());
+        Assert.Equal("utd_device_token_123456", result.Token);
+        Assert.Equal("lin", result.UserId);
+        Assert.Equal("林", result.DisplayName);
+        Assert.Equal("esp32-rlcd-ac8a08", result.DeviceId);
+    }
+
+    [Fact]
+    public async Task LoginUtodoCloud_SurfacesServerErrorOnUnauthorized()
+    {
+        await using var cloudServer = await TestHttpServer.StartAsync();
+        using var client = new DeviceHttpClient();
+        cloudServer.StatusCode = 401;
+        cloudServer.Reason = "Unauthorized";
+        cloudServer.ResponseBody = "{\"error\":\"用户名或密码错误\"}";
+        var requestTask = cloudServer.ReadRequestAsync();
+
+        var ex = await Assert.ThrowsAsync<DeviceApiException>(() =>
+            client.LoginUtodoCloudAsync(cloudServer.Endpoint, "lin", "wrong", "esp32-rlcd-ac8a08", CancellationToken.None));
+        await requestTask;
+        Assert.Contains("用户名或密码错误", ex.Message);
+    }
+
+    [Fact]
+    public async Task SaveProactiveConfig_SendsClampedElecLowKwhAndBatteryLowPct()
+    {
+        await using var server = await TestHttpServer.StartAsync();
+        using var client = new DeviceHttpClient();
+        client.SetConnection(server.Endpoint, "admin-tok");
+        var requestTask = server.ReadRequestAsync();
+
+        await client.SaveProactiveConfigAsync(new DeviceProactiveConfig
+        {
+            AlertElec = true,
+            ElecLowKwh = 25,
+            BatteryLowPct = 20
+        }, CancellationToken.None);
+
+        var (path, auth, rawBody) = await requestTask;
+        Assert.Equal("/api/proactive/config", path);
+        Assert.Equal("Bearer admin-tok", auth);
+        using var doc = JsonDocument.Parse(rawBody);
+        Assert.Equal(25, doc.RootElement.GetProperty("elec_low_kwh").GetInt32());
+        Assert.Equal(20, doc.RootElement.GetProperty("battery_low_pct").GetInt32());
+    }
+
     private sealed class TestHttpServer : IAsyncDisposable
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);

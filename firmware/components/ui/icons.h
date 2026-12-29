@@ -15,6 +15,10 @@ extern const lv_image_dsc_t icon_temp;   /* 室内温度 16x16 */
 extern const lv_image_dsc_t icon_humid;   /* 湿度水滴 16x16 */
 extern const lv_image_dsc_t icon_bolt;   /* 电费闪电 16x16 */
 extern const lv_image_dsc_t icon_mic;   /* 语音麦克风 16x16 */
+extern const lv_image_dsc_t icon_mic_off;   /* 闭麦麦克风 16x16 */
+extern const lv_image_dsc_t icon_cloud_live;   /* 云同步实时在线 16x16 */
+extern const lv_image_dsc_t icon_cloud;   /* 云同步轮询正常 16x16 */
+extern const lv_image_dsc_t icon_cloud_off;   /* 云同步离线异常 16x16 */
 extern const lv_image_dsc_t icon_music;   /* 音乐音符 16x16 */
 extern const lv_image_dsc_t icon_warn;   /* 预警 16x16 */
 extern const lv_image_dsc_t icon_clock;   /* 时钟 16x16 */

@@ -45,7 +45,11 @@
 #include "model_path.h"
 #include "net_services.h"
 #include "scheduler.h"
+#include "utodo_client.h"
 #include "voice_config.h"
+
+/* 弱符号：避免 app_core 反向强依赖 ui，由 components/ui/ui.c 提供真实实现。 */
+extern void ui_schedule_set_mode(int mode) __attribute__((weak));
 
 #define VOICE_SAMPLE_RATE        16000
 #define VOICE_MAX_UTTER_SAMPLES  (VOICE_SAMPLE_RATE * 10)   /* 最长单句 10s = 320 KB PSRAM */
@@ -62,17 +66,18 @@
 #define VOICE_TASK_PRIO          4
 
 /* MultiNet7 离线命令词 ID */
-#define MN_CMD_WAKE_LAODA        1
-#define MN_CMD_WAKE_NIHAO_LAODA  2
-#define MN_CMD_EXIT_ZAIJIAN      3
-#define MN_CMD_EXIT_BAIBAI       4
-#define MN_CMD_EXIT_TUIXIA       5
+#define MN_CMD_WAKE_DAFEIYU       1
+#define MN_CMD_WAKE_NIHAO_DAFEIYU 2
+#define MN_CMD_EXIT_ZAIJIAN       3
+#define MN_CMD_EXIT_BAIBAI        4
+#define MN_CMD_EXIT_TUIXIA        5
 
 typedef enum {
     VOICE_JOB_WAKE_ONLY = 0,
     VOICE_JOB_UTTERANCE,
     VOICE_JOB_OFFLINE_EXIT,
     VOICE_JOB_TEST_WAKE,
+    VOICE_JOB_SPEAK_TEXT,
 } voice_job_kind_t;
 
 typedef struct {
@@ -80,6 +85,7 @@ typedef struct {
     int16_t         *pcm;           /* PSRAM 缓冲，由 voice_net 消费后释放 */
     size_t           samples;
     bool             offline_woken; /* 已由 MultiNet7 命中唤醒词（如“牢大，今天天气”） */
+    char            *text;          /* VOICE_JOB_SPEAK_TEXT 使用，PSRAM 分配，消费后释放 */
 } voice_job_t;
 
 typedef struct {
@@ -213,11 +219,11 @@ static void play_exit_sound_sync(void)
 static void handle_goodbye_reply(void)
 {
     s_awake_until_ms = 0;
-    set_voice_ui("speaking", "Mamba out", true);
+    set_voice_ui("speaking", "再见，有需要再叫我", true);
     play_exit_sound_sync();
     if (!s_barge_in) {
         vTaskDelay(pdMS_TO_TICKS(600));
-        set_voice_ui("idle", "Mamba out · 说“牢大”再唤醒", true);
+        set_voice_ui("idle", "说“大肥鱼”语音唤醒", true);
     }
 }
 
@@ -312,7 +318,7 @@ static bool extract_wake_command(const char *text, char *out_cmd, size_t out_cap
     }
     out_cmd[0] = '\0';
     static const char *const kWakes[] = {
-        "你好牢大", "牢大", "老大", "老达", "劳大", "捞大", "脑大", NULL
+        "你好大肥鱼", "大肥鱼", "大肥余", "大飞鱼", "打肥鱼", "大非鱼", "大肥玉", "大肥语", NULL
     };
     for (int i = 0; kWakes[i] != NULL; i++) {
         const char *hit = strstr(text, kWakes[i]);
@@ -576,90 +582,334 @@ static esp_err_t deepseek_asr_call(const voice_config_t *cfg, const char *api_ke
 }
 
 /* --------------------------------------------------------------------------
- * 构造板端实时上下文并直连 DeepSeek Chat (/chat/completions)
+ * 构造板端实时上下文 + 语音动作解析，并直连 DeepSeek Chat (/chat/completions)
+ *   - System Prompt 保持严格静态（字节不变），确保 DeepSeek Prefix Cache 命中率 >=96%；
+ *   - 实时板端状态（时间/天气/预警/日程/云端待办 #1..#12）仅拼接在当轮 user 消息前，
+ *     不写入多轮对话历史，兼顾实时性与低 token 开销。
  * -------------------------------------------------------------------------- */
-static void build_live_context(char *buf, size_t cap)
+static const char kVoiceSystemPrompt[] =
+    "你是 ESP32 桌面助手“大肥鱼”的板载语音模块，已联网且每轮都会收到【板端实况】。"
+    "请用简洁自然的中文口语回答，不超过三句话，不要使用 Markdown、列表符号或引用角标。\n"
+    "当用户明确要求执行以下板端操作时，先正常口语回复确认，再在回复末尾追加一行且仅一行指令标记：\n"
+    "1. 新建云端待办：[[ACTION:{\"op\":\"utodo_add\",\"title\":\"事项标题\",\"due\":\"YYYY-MM-DD HH:MM\",\"priority\":\"normal\",\"note\":\"\"}]]\n"
+    "   due 必须根据【板端实况】当前时间推算为东八区时间，无截止时间留空字符串 \"\"；priority 可选 low/normal/high/urgent。\n"
+    "2. 勾选完成待办：[[ACTION:{\"op\":\"utodo_done\",\"index\":1,\"title\":\"对应标题\"}]]\n"
+    "   index 填【云端待办】中的序号（从1开始），未匹配序号时填 0 并填 title。\n"
+    "3. 切换右栏视图：[[ACTION:{\"op\":\"view_mode\",\"mode\":\"todo\"}]]\n"
+    "   mode 可选 \"agenda\"（今日日程）、\"todo\"（云端待办）、\"month\"（整月日历）。\n"
+    "普通问答或查询切勿输出 [[ACTION:...]]。";
+
+static void format_due_brief(int64_t due_ms, char *out, size_t cap)
 {
-    app_snapshot_t snap;
-    app_state_snapshot(&snap);
+    if (due_ms <= 0) {
+        (void)snprintf(out, cap, "无截止");
+        return;
+    }
+    const time_t sec = (time_t)(due_ms / 1000LL);
+    struct tm dtm;
+    memset(&dtm, 0, sizeof(dtm));
+    localtime_r(&sec, &dtm);
+    (void)snprintf(out, cap, "%02u-%02u %02u:%02u",
+                   (unsigned)(dtm.tm_mon + 1) % 100u,
+                   (unsigned)dtm.tm_mday % 100u,
+                   (unsigned)dtm.tm_hour % 100u,
+                   (unsigned)dtm.tm_min % 100u);
+}
+
+static int64_t parse_due_local_ms(const char *s)
+{
+    if (s == NULL || s[0] == '\0') {
+        return 0;
+    }
+    int y = 0, mo = 0, d = 0, h = 23, mi = 59;
+    const int n = sscanf(s, "%d-%d-%d %d:%d", &y, &mo, &d, &h, &mi);
+    if (n < 3) {
+        if (sscanf(s, "%d-%d-%dT%d:%d", &y, &mo, &d, &h, &mi) < 3) {
+            return 0;
+        }
+    }
+    if (y < 2020 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31) {
+        return 0;
+    }
+    if (h < 0 || h > 23) h = 23;
+    if (mi < 0 || mi > 59) mi = 59;
+    struct tm t;
+    memset(&t, 0, sizeof(t));
+    t.tm_year = y - 1900;
+    t.tm_mon = mo - 1;
+    t.tm_mday = d;
+    t.tm_hour = h;
+    t.tm_min = mi;
+    t.tm_sec = 0;
+    t.tm_isdst = -1;
+    const time_t epoch = mktime(&t);
+    if (epoch <= 0) {
+        return 0;
+    }
+    return (int64_t)epoch * 1000LL;
+}
+
+static void build_live_context(char *buf, size_t cap, utodo_snapshot_t *out_todo)
+{
+    app_snapshot_t *snap = heap_caps_malloc(sizeof(app_snapshot_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    sched_day_t *day_buf = heap_caps_malloc(sizeof(sched_day_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (snap == NULL || day_buf == NULL) {
+        heap_caps_free(snap);
+        heap_caps_free(day_buf);
+        (void)snprintf(buf, cap, "【板端实况】内存紧张，暂缺实况\n");
+        return;
+    }
+    app_state_snapshot(snap);
+
     int pos = 0;
-    pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0,
-                    "你是 ESP32 桌面助手的板载语音模块，已联网且掌握设备实时状态。"
-                    "请用简洁自然的中文口语回答，不超过三句话，不要使用 Markdown 或引用角标。\n"
-                    "【当前设备实时状态】\n");
-    if (snap.wall_time > 1700000000LL) {
+    pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0, "【板端实况】\n");
+    if (snap->wall_time > 1700000000LL) {
         static const char *const kWday[7] = {
             "星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"
         };
-        const int wd = (snap.local.tm_wday >= 0 && snap.local.tm_wday < 7) ? snap.local.tm_wday : 0;
+        const int wd = (snap->local.tm_wday >= 0 && snap->local.tm_wday < 7) ? snap->local.tm_wday : 0;
         pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0,
                         "当前时间：%04d-%02d-%02d %02d:%02d（%s）\n",
-                        snap.local.tm_year + 1900, snap.local.tm_mon + 1, snap.local.tm_mday,
-                        snap.local.tm_hour, snap.local.tm_min, kWday[wd]);
+                        snap->local.tm_year + 1900, snap->local.tm_mon + 1, snap->local.tm_mday,
+                        snap->local.tm_hour, snap->local.tm_min, kWday[wd]);
     }
-    if (snap.weather.city[0] != '\0') {
+    if (snap->weather.city[0] != '\0') {
         pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0,
-                        "城市：%s", snap.weather.city);
-        if (snap.weather.now.valid) {
+                        "城市：%s", snap->weather.city);
+        if (snap->weather.now.valid) {
             pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0,
                             "，当前天气 %s %d℃，湿度 %d%%",
-                            snap.weather.now.text, (int)snap.weather.now.temp, (int)snap.weather.now.humidity);
+                            snap->weather.now.text, (int)snap->weather.now.temp, (int)snap->weather.now.humidity);
         }
-        if (snap.weather.day_count > 0) {
+        if (snap->weather.day_count > 0) {
             pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0,
                             "，今日 %d~%d℃ %s",
-                            (int)snap.weather.days[0].temp_min, (int)snap.weather.days[0].temp_max,
-                            snap.weather.days[0].text_day);
+                            (int)snap->weather.days[0].temp_min, (int)snap->weather.days[0].temp_max,
+                            snap->weather.days[0].text_day);
+        }
+        if (snap->weather.alert_count > 0) {
+            const weather_alert_t *al = &snap->weather.alerts[0];
+            pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0,
+                            "，生效预警：%s",
+                            al->title[0] ? al->title : al->type);
         }
         pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0, "\n");
     }
-    if (snap.indoor.valid) {
+    if (snap->indoor.valid) {
         pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0,
                         "室内温湿度：%.1f℃，%.0f%%\n",
-                        (double)snap.indoor.temp_c, (double)snap.indoor.humidity);
+                        (double)snap->indoor.temp_c, (double)snap->indoor.humidity);
     }
-    if (snap.elec.valid) {
+    if (snap->elec.valid) {
         pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0,
                         "宿舍电费余额：%.2f 度（%s）\n",
-                        (double)snap.elec.balance, snap.elec.low ? "余额偏低预警" : "正常");
+                        (double)snap->elec.balance, snap->elec.low ? "余额偏低预警" : "正常");
     }
-    if (snap.power.valid) {
+    if (snap->power.valid) {
         pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0,
                         "设备电量：%u%%（%s）\n",
-                        (unsigned)snap.power.percent,
-                        snap.power.source == APP_SRC_USB ? "USB 供电" : "电池供电");
+                        (unsigned)snap->power.percent,
+                        snap->power.source == APP_SRC_USB ? "USB 供电" : "电池供电");
     }
-    sched_day_t today;
-    if (scheduler_get_today(&today) == ESP_OK && today.count > 0) {
+    if (scheduler_get_today(day_buf) == ESP_OK && day_buf->count > 0) {
         pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0, "今日日程：");
-        for (uint8_t i = 0; i < today.count && i < 5; i++) {
+        for (uint8_t i = 0; i < day_buf->count && i < 5; i++) {
             pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0,
-                            "%s%s %s%s%s；",
-                            today.items[i].all_day ? "全天" : today.items[i].start,
-                            today.items[i].end[0] ? "-" : "",
-                            today.items[i].end,
-                            today.items[i].title,
-                            today.items[i].location[0] ? today.items[i].location : "");
+                            "%s%s%s %s%s；",
+                            day_buf->items[i].all_day ? "全天" : day_buf->items[i].start,
+                            day_buf->items[i].end[0] ? "-" : "",
+                            day_buf->items[i].end,
+                            day_buf->items[i].title,
+                            day_buf->items[i].location[0] ? day_buf->items[i].location : "");
         }
         pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0, "\n");
     }
-    sched_day_t tmr;
-    if (scheduler_get_tomorrow(&tmr) == ESP_OK && tmr.count > 0) {
+    if (scheduler_get_tomorrow(day_buf) == ESP_OK && day_buf->count > 0) {
         pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0, "明日日程：");
-        for (uint8_t i = 0; i < tmr.count && i < 4; i++) {
+        for (uint8_t i = 0; i < day_buf->count && i < 4; i++) {
             pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0,
                             "%s %s；",
-                            tmr.items[i].all_day ? "全天" : tmr.items[i].start,
-                            tmr.items[i].title);
+                            day_buf->items[i].all_day ? "全天" : day_buf->items[i].start,
+                            day_buf->items[i].title);
         }
         pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0, "\n");
     }
-    const int64_t host_age = now_ms() - snap.host.received_ms;
-    if (snap.host.valid && host_age >= 0 && host_age <= HOST_STALE_MS && snap.host.cpu_valid) {
+
+    if (out_todo != NULL) {
+        utodo_client_get_snapshot(out_todo);
+        if (out_todo->configured) {
+            if (out_todo->valid) {
+                pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0,
+                                "【云端待办】共 %u 项（逾期 %u，今日 %u，3日内 %u）：\n",
+                                (unsigned)out_todo->total_pending, (unsigned)out_todo->overdue_count,
+                                (unsigned)out_todo->due_today_count, (unsigned)out_todo->due_3d_count);
+                for (uint8_t i = 0; i < out_todo->count && i < UTODO_MAX_ITEMS; i++) {
+                    const utodo_item_t *it = &out_todo->items[i];
+                    char due_s[20];
+                    format_due_brief(it->due_at_ms, due_s, sizeof(due_s));
+                    pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0,
+                                    "#%u %s（%s%s%s%s）\n",
+                                    (unsigned)(i + 1), it->title,
+                                    it->overdue ? "已逾期 " : "", due_s,
+                                    it->meta[0] ? "，" : "", it->meta);
+                }
+            } else {
+                pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0,
+                                "【云端待办】已配置但暂未同步成功（%s）\n",
+                                out_todo->last_err[0] ? out_todo->last_err : "同步中");
+            }
+        }
+    }
+
+    utodo_notif_t *nhist = heap_caps_malloc(UTODO_NOTIF_HISTORY_MAX * sizeof(utodo_notif_t),
+                                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (nhist != NULL) {
+        const size_t ncnt = utodo_client_get_history(nhist, UTODO_NOTIF_HISTORY_MAX);
+        if (ncnt > 0) {
+            pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0, "【近期云推送】\n");
+            for (size_t i = 0; i < ncnt; i++) {
+                char ts_str[12] = "--:--";
+                if (nhist[i].received_at > 1700000000LL) {
+                    const time_t tsec = (time_t)nhist[i].received_at;
+                    struct tm ltm;
+                    memset(&ltm, 0, sizeof(ltm));
+                    localtime_r(&tsec, &ltm);
+                    snprintf(ts_str, sizeof(ts_str), "%02u:%02u",
+                             (unsigned)ltm.tm_hour % 100u, (unsigned)ltm.tm_min % 100u);
+                }
+                pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0,
+                                "%u. [%s] %s%s%s\n",
+                                (unsigned)(i + 1), ts_str, nhist[i].title,
+                                nhist[i].body[0] ? "：" : "", nhist[i].body);
+            }
+        }
+        heap_caps_free(nhist);
+    }
+
+    const int64_t host_age = now_ms() - snap->host.received_ms;
+    if (snap->host.valid && host_age >= 0 && host_age <= HOST_STALE_MS && snap->host.cpu_valid) {
         pos += snprintf(buf + pos, (pos < (int)cap) ? cap - (size_t)pos : 0,
                         "电脑状态（%s）：CPU %.0f%%，内存 %.0f%%\n",
-                        snap.host.hostname[0] ? snap.host.hostname : "PC",
-                        (double)snap.host.cpu_percent, (double)snap.host.memory_percent);
+                        snap->host.hostname[0] ? snap->host.hostname : "PC",
+                        (double)snap->host.cpu_percent, (double)snap->host.memory_percent);
+    }
+
+    heap_caps_free(snap);
+    heap_caps_free(day_buf);
+}
+
+/** 提取并执行 DeepSeek 回复末尾的 [[ACTION:{...}]] 指令，并从口语文本中剥离标记。 */
+static void execute_reply_action(char *reply, size_t cap, const utodo_snapshot_t *todo_snap)
+{
+    if (reply == NULL) {
+        return;
+    }
+    char *tag = strstr(reply, "[[ACTION:");
+    if (tag == NULL) {
+        return;
+    }
+    char *json_start = tag + 9;
+    char *tag_end = strstr(json_start, "]]");
+    const size_t json_len = (tag_end != NULL) ? (size_t)(tag_end - json_start) : strlen(json_start);
+
+    cJSON *act = (json_len > 2 && json_len < 512)
+                     ? cJSON_ParseWithLength(json_start, json_len)
+                     : NULL;
+
+    /* 从口语文本中剥离 [[ACTION:...]] */
+    if (tag_end != NULL) {
+        memmove(tag, tag_end + 2, strlen(tag_end + 2) + 1);
+    } else {
+        *tag = '\0';
+    }
+    size_t rlen = strlen(reply);
+    while (rlen > 0 && (reply[rlen - 1] == ' ' || reply[rlen - 1] == '\n' || reply[rlen - 1] == '\r')) {
+        reply[--rlen] = '\0';
+    }
+
+    if (act == NULL) {
+        ESP_LOGW(TAG, "语音动作 JSON 解析失败");
+        return;
+    }
+
+    const cJSON *jop = cJSON_GetObjectItemCaseSensitive(act, "op");
+    const char *op = cJSON_IsString(jop) ? jop->valuestring : "";
+    char note_append[128] = { 0 };
+
+    if (strcmp(op, "utodo_add") == 0) {
+        const cJSON *jt = cJSON_GetObjectItemCaseSensitive(act, "title");
+        const cJSON *jd = cJSON_GetObjectItemCaseSensitive(act, "due");
+        const cJSON *jp = cJSON_GetObjectItemCaseSensitive(act, "priority");
+        const cJSON *jn = cJSON_GetObjectItemCaseSensitive(act, "note");
+        const char *title = cJSON_IsString(jt) ? jt->valuestring : "";
+        const char *due_str = cJSON_IsString(jd) ? jd->valuestring : "";
+        const char *prio = cJSON_IsString(jp) ? jp->valuestring : "normal";
+        const char *note = cJSON_IsString(jn) ? jn->valuestring : "";
+        if (title[0] != '\0') {
+            const int64_t due_ms = parse_due_local_ms(due_str);
+            char err_msg[64] = { 0 };
+            ESP_LOGI(TAG, "语音动作 utodo_add: title=\"%s\" due=\"%s\"(%lld) prio=%s",
+                     title, due_str, (long long)due_ms, prio);
+            if (utodo_client_create_todo(title, due_ms, prio, note, err_msg, sizeof(err_msg)) == ESP_OK) {
+                if (ui_schedule_set_mode != NULL) {
+                    ui_schedule_set_mode(1); /* 自动切到「云端待办」立即确认 */
+                }
+            } else {
+                snprintf(note_append, sizeof(note_append), "不过写入云端失败，%s。",
+                         err_msg[0] ? err_msg : "请检查云同步配置");
+            }
+        }
+    } else if (strcmp(op, "utodo_done") == 0) {
+        const cJSON *ji = cJSON_GetObjectItemCaseSensitive(act, "index");
+        const cJSON *jt = cJSON_GetObjectItemCaseSensitive(act, "title");
+        const int idx = cJSON_IsNumber(ji) ? ji->valueint : 0;
+        const char *title = cJSON_IsString(jt) ? jt->valuestring : "";
+        const char *target_id = NULL;
+        if (todo_snap != NULL && idx >= 1 && idx <= (int)todo_snap->count) {
+            target_id = todo_snap->items[idx - 1].id;
+        } else if (todo_snap != NULL && title[0] != '\0') {
+            for (uint8_t i = 0; i < todo_snap->count; i++) {
+                if (strstr(todo_snap->items[i].title, title) != NULL ||
+                    strstr(title, todo_snap->items[i].title) != NULL) {
+                    target_id = todo_snap->items[i].id;
+                    break;
+                }
+            }
+        }
+        if (target_id != NULL && target_id[0] != '\0') {
+            char err_msg[64] = { 0 };
+            ESP_LOGI(TAG, "语音动作 utodo_done: idx=%d id=%s", idx, target_id);
+            if (utodo_client_mark_done(target_id, true, err_msg, sizeof(err_msg)) == ESP_OK) {
+                if (ui_schedule_set_mode != NULL) {
+                    ui_schedule_set_mode(1);
+                }
+            } else {
+                snprintf(note_append, sizeof(note_append), "不过标记完成失败，%s。",
+                         err_msg[0] ? err_msg : "请稍后再试");
+            }
+        } else {
+            (void)strlcpy(note_append, "不过没有在当前待办列表里找到对应事项。", sizeof(note_append));
+        }
+    } else if (strcmp(op, "view_mode") == 0) {
+        const cJSON *jm = cJSON_GetObjectItemCaseSensitive(act, "mode");
+        const char *mstr = cJSON_IsString(jm) ? jm->valuestring : "";
+        int mode = -1;
+        if (strcmp(mstr, "agenda") == 0) mode = 0;
+        else if (strcmp(mstr, "todo") == 0) mode = 1;
+        else if (strcmp(mstr, "month") == 0) mode = 2;
+        if (mode >= 0 && ui_schedule_set_mode != NULL) {
+            ESP_LOGI(TAG, "语音动作 view_mode: %s (%d)", mstr, mode);
+            ui_schedule_set_mode(mode);
+        }
+    }
+
+    cJSON_Delete(act);
+
+    if (note_append[0] != '\0') {
+        const size_t cur = strlen(reply);
+        if (cur + 2 < cap) {
+            snprintf(reply + cur, cap - cur, "%s%s", cur > 0 ? " " : "", note_append);
+        }
     }
 }
 
@@ -670,11 +920,16 @@ static esp_err_t deepseek_chat_once(const voice_config_t *cfg, const char *api_k
     *out_http_status = 0;
     out_reply[0] = '\0';
 
-    char *sys_ctx = heap_caps_malloc(2048, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (sys_ctx == NULL) {
+    char *live_ctx = heap_caps_malloc(3584, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    utodo_snapshot_t *todo_snap = heap_caps_malloc(sizeof(utodo_snapshot_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (live_ctx == NULL || todo_snap == NULL) {
+        heap_caps_free(live_ctx);
+        heap_caps_free(todo_snap);
         return ESP_ERR_NO_MEM;
     }
-    build_live_context(sys_ctx, 2048);
+    build_live_context(live_ctx, 3072, todo_snap);
+    const size_t ctx_len = strlen(live_ctx);
+    snprintf(live_ctx + ctx_len, 3584 - ctx_len, "\n用户说：%s", user_text);
 
     cJSON *req = cJSON_CreateObject();
     cJSON *msgs = cJSON_AddArrayToObject(req, "messages");
@@ -683,9 +938,8 @@ static esp_err_t deepseek_chat_once(const voice_config_t *cfg, const char *api_k
 
     cJSON *sys_m = cJSON_CreateObject();
     cJSON_AddStringToObject(sys_m, "role", "system");
-    cJSON_AddStringToObject(sys_m, "content", sys_ctx);
+    cJSON_AddStringToObject(sys_m, "content", kVoiceSystemPrompt);
     cJSON_AddItemToArray(msgs, sys_m);
-    heap_caps_free(sys_ctx);
 
     if (s_history != NULL && lock_state(200)) {
         for (int i = 0; i < s_history_count; i++) {
@@ -704,8 +958,9 @@ static esp_err_t deepseek_chat_once(const voice_config_t *cfg, const char *api_k
 
     cJSON *cur_m = cJSON_CreateObject();
     cJSON_AddStringToObject(cur_m, "role", "user");
-    cJSON_AddStringToObject(cur_m, "content", user_text);
+    cJSON_AddStringToObject(cur_m, "content", live_ctx);
     cJSON_AddItemToArray(msgs, cur_m);
+    heap_caps_free(live_ctx);
 
     if (use_tools) {
         cJSON *tools = cJSON_AddArrayToObject(req, "tools");
@@ -724,6 +979,7 @@ static esp_err_t deepseek_chat_once(const voice_config_t *cfg, const char *api_k
     char *body = cJSON_PrintUnformatted(req);
     cJSON_Delete(req);
     if (body == NULL) {
+        heap_caps_free(todo_snap);
         return ESP_ERR_NO_MEM;
     }
 
@@ -740,6 +996,7 @@ static esp_err_t deepseek_chat_once(const voice_config_t *cfg, const char *api_k
     esp_http_client_handle_t client = esp_http_client_init(&hcfg);
     if (client == NULL) {
         free(body);
+        heap_caps_free(todo_snap);
         return ESP_ERR_NO_MEM;
     }
     char auth[VOICE_KEY_LEN + 16];
@@ -752,12 +1009,14 @@ static esp_err_t deepseek_chat_once(const voice_config_t *cfg, const char *api_k
     esp_err_t err = esp_http_client_open(client, (int)body_len);
     if (err != ESP_OK) {
         free(body);
+        heap_caps_free(todo_snap);
         esp_http_client_cleanup(client);
         return err;
     }
     const int written = esp_http_client_write(client, body, (int)body_len);
     free(body);
     if (written != (int)body_len) {
+        heap_caps_free(todo_snap);
         esp_http_client_close(client);
         esp_http_client_cleanup(client);
         return ESP_FAIL;
@@ -769,6 +1028,7 @@ static esp_err_t deepseek_chat_once(const voice_config_t *cfg, const char *api_k
 
     char *resp = heap_caps_malloc(VOICE_HTTP_RESP_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (resp == NULL) {
+        heap_caps_free(todo_snap);
         esp_http_client_close(client);
         esp_http_client_cleanup(client);
         return ESP_ERR_NO_MEM;
@@ -788,12 +1048,14 @@ static esp_err_t deepseek_chat_once(const voice_config_t *cfg, const char *api_k
     if (status < 200 || status >= 300) {
         ESP_LOGW(TAG, "DeepSeek Chat HTTP %d: %.160s", status, resp);
         heap_caps_free(resp);
+        heap_caps_free(todo_snap);
         return ESP_FAIL;
     }
 
     cJSON *root = cJSON_ParseWithLength(resp, got);
     heap_caps_free(resp);
     if (root == NULL) {
+        heap_caps_free(todo_snap);
         return ESP_ERR_INVALID_RESPONSE;
     }
     const cJSON *choices = cJSON_GetObjectItemCaseSensitive(root, "choices");
@@ -802,9 +1064,11 @@ static esp_err_t deepseek_chat_once(const voice_config_t *cfg, const char *api_k
     const cJSON *content = msg ? cJSON_GetObjectItemCaseSensitive(msg, "content") : NULL;
     if (cJSON_IsString(content) && content->valuestring != NULL) {
         (void)snprintf(out_reply, out_cap, "%s", content->valuestring);
+        execute_reply_action(out_reply, out_cap, todo_snap);
         sanitize_reply_text(out_reply);
     }
     cJSON_Delete(root);
+    heap_caps_free(todo_snap);
     return out_reply[0] != '\0' ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
 }
 
@@ -1310,7 +1574,7 @@ static void voice_net_task(void *arg)
     (void)arg;
     char *transcript = heap_caps_malloc(256, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     char *cmd_buf = heap_caps_malloc(256, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    char *reply = heap_caps_malloc(512, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    char *reply = heap_caps_malloc(768, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (transcript == NULL || cmd_buf == NULL || reply == NULL) {
         ESP_LOGE(TAG, "voice_net 内存分配失败");
         vTaskDelete(NULL);
@@ -1325,7 +1589,7 @@ static void voice_net_task(void *arg)
                 voice_config_t cfg;
                 get_cfg_copy(&cfg);
                 if (cfg.enabled) {
-                    set_voice_ui("idle", "说“牢大”语音唤醒", true);
+                    set_voice_ui("idle", "说“大肥鱼”语音唤醒", true);
                 }
             }
             continue;
@@ -1341,6 +1605,22 @@ static void voice_net_task(void *arg)
             continue;
         }
 
+        if (job.kind == VOICE_JOB_SPEAK_TEXT) {
+            if (job.text != NULL && job.text[0] != '\0' &&
+                !host_audio_is_streaming() &&
+                now_ms() > s_awake_until_ms &&
+                cfg.tts_endpoint[0] != '\0') {
+                char api_key[VOICE_KEY_LEN] = { 0 };
+                (void)voice_config_resolve_api_key(&cfg, api_key, sizeof(api_key));
+                net_duty_wake(25);
+                ESP_LOGI(TAG, "云推送语音播报: %.80s", job.text);
+                play_optional_http_tts(&cfg, api_key, job.text);
+            }
+            heap_caps_free(job.text);
+            s_busy_net = false;
+            continue;
+        }
+
         if (job.kind == VOICE_JOB_OFFLINE_EXIT) {
             handle_goodbye_reply();
             s_busy_net = false;
@@ -1348,10 +1628,10 @@ static void voice_net_task(void *arg)
         }
 
         if (job.kind == VOICE_JOB_WAKE_ONLY) {
-            set_voice_ui("speaking", "man", true);
+            set_voice_ui("speaking", "我在", true);
             play_wake_sound_sync();
             s_awake_until_ms = now_ms() + VOICE_WAKE_WINDOW_MS;
-            set_voice_ui("listening", "man · 请说出指令...", true);
+            set_voice_ui("listening", "我在 · 请说出指令...", true);
             s_busy_net = false;
             continue;
         }
@@ -1379,7 +1659,7 @@ static void voice_net_task(void *arg)
 
         net_duty_wake(60);
         if (job.offline_woken) {
-            set_voice_ui("speaking", "man", true);
+            set_voice_ui("speaking", "我在", true);
             play_wake_sound_sync();
         }
         set_voice_ui("thinking", "正在识别语音...", true);
@@ -1395,7 +1675,7 @@ static void voice_net_task(void *arg)
             if (now_ms() <= s_awake_until_ms) {
                 set_voice_ui("listening", "请重新说出指令...", true);
             } else {
-                set_voice_ui("idle", "说“牢大”语音唤醒", true);
+                set_voice_ui("idle", "说“大肥鱼”语音唤醒", true);
             }
             s_busy_net = false;
             continue;
@@ -1411,7 +1691,7 @@ static void voice_net_task(void *arg)
             if (now_ms() <= s_awake_until_ms) {
                 set_voice_ui("listening", "没听清，请继续说出指令", true);
             } else {
-                set_voice_ui("idle", "说“牢大”语音唤醒", true);
+                set_voice_ui("idle", "说“大肥鱼”语音唤醒", true);
             }
             s_busy_net = false;
             continue;
@@ -1424,11 +1704,11 @@ static void voice_net_task(void *arg)
         if (has_wake) {
             if (cmd_buf[0] == '\0') {
                 if (!job.offline_woken) {
-                    set_voice_ui("speaking", "man", true);
+                    set_voice_ui("speaking", "我在", true);
                     play_wake_sound_sync();
                 }
                 s_awake_until_ms = now_ms() + VOICE_WAKE_WINDOW_MS;
-                set_voice_ui("listening", "man · 请说出指令...", true);
+                set_voice_ui("listening", "我在 · 请说出指令...", true);
                 s_busy_net = false;
                 continue;
             }
@@ -1438,7 +1718,7 @@ static void voice_net_task(void *arg)
                 continue;
             }
             if (!job.offline_woken) {
-                set_voice_ui("speaking", "man", true);
+                set_voice_ui("speaking", "我在", true);
                 play_wake_sound_sync();
             }
             command = cmd_buf;
@@ -1455,7 +1735,7 @@ static void voice_net_task(void *arg)
             continue;
         } else {
             /* asr_wake 模式下未命中唤醒词 */
-            set_voice_ui("idle", "说“牢大”语音唤醒", true);
+            set_voice_ui("idle", "说“大肥鱼”语音唤醒", true);
             s_busy_net = false;
             continue;
         }
@@ -1465,14 +1745,14 @@ static void voice_net_task(void *arg)
         set_voice_ui("thinking", thinking_msg, true);
 
         const int64_t t1 = now_ms();
-        esp_err_t chat_err = deepseek_chat_call(&cfg, api_key, command, reply, 512);
+        esp_err_t chat_err = deepseek_chat_call(&cfg, api_key, command, reply, 768);
         if (chat_err != ESP_OK) {
             set_voice_ui("error", "DeepSeek 对话请求失败", true);
             vTaskDelay(pdMS_TO_TICKS(3000));
             if (now_ms() <= s_awake_until_ms) {
                 set_voice_ui("listening", "请重新说出指令...", true);
             } else {
-                set_voice_ui("idle", "说“牢大”语音唤醒", true);
+                set_voice_ui("idle", "说“大肥鱼”语音唤醒", true);
             }
             s_busy_net = false;
             continue;
@@ -1504,7 +1784,7 @@ static void voice_net_task(void *arg)
                 vTaskDelay(pdMS_TO_TICKS(2500));
             }
             s_awake_until_ms = 0;
-            set_voice_ui("idle", "说“牢大”语音唤醒", true);
+            set_voice_ui("idle", "说“大肥鱼”语音唤醒", true);
         }
         s_busy_net = false;
     }
@@ -1572,7 +1852,7 @@ static void feed_multinet_pcm(const int16_t *pcm, size_t n_samp, int mn_chunk,
                     const int cid = mr->command_id[0];
                     ESP_LOGI(TAG, "MultiNet7 离线命中: cmd=%d prob=%.2f str=%s raw=%s",
                              cid, (double)mr->prob[0], mr->string, mr->raw_string);
-                    if (cid == MN_CMD_WAKE_LAODA || cid == MN_CMD_WAKE_NIHAO_LAODA) {
+                    if (cid == MN_CMD_WAKE_DAFEIYU || cid == MN_CMD_WAKE_NIHAO_DAFEIYU) {
                         *woken_flag = true;
                         *woken_at = cur_cap_len;
                     } else if (cid == MN_CMD_EXIT_ZAIJIAN && (is_awake || mr->prob[0] >= 0.35f)) {
@@ -1638,7 +1918,7 @@ static void voice_fetch_task(void *arg)
         }
         if (!prev_enabled) {
             prev_enabled = true;
-            set_voice_ui("idle", "说“牢大”语音唤醒", true);
+            set_voice_ui("idle", "说“大肥鱼”语音唤醒", true);
         }
         if (host_audio_is_streaming() || s_playing || s_busy_net) {
             in_speech = false;
@@ -1888,12 +2168,10 @@ esp_err_t voice_engine_preload(void)
                     }
                     esp_mn_commands_alloc(s_multinet, s_mn_data);
                     esp_mn_commands_clear();
-                    esp_mn_commands_add(MN_CMD_WAKE_LAODA, "lao da");
-                    esp_mn_commands_add(MN_CMD_WAKE_LAODA, "nao da");
-                    esp_mn_commands_add(MN_CMD_WAKE_LAODA, "lao ta");
-                    esp_mn_commands_add(MN_CMD_WAKE_NIHAO_LAODA, "ni hao lao da");
-                    esp_mn_commands_add(MN_CMD_WAKE_NIHAO_LAODA, "hai lao da");
-                    esp_mn_commands_add(MN_CMD_WAKE_NIHAO_LAODA, "ei lao da");
+                    esp_mn_commands_add(MN_CMD_WAKE_DAFEIYU, "da fei yu");
+                    esp_mn_commands_add(MN_CMD_WAKE_NIHAO_DAFEIYU, "ni hao da fei yu");
+                    esp_mn_commands_add(MN_CMD_WAKE_NIHAO_DAFEIYU, "hai da fei yu");
+                    esp_mn_commands_add(MN_CMD_WAKE_NIHAO_DAFEIYU, "ei da fei yu");
                     esp_mn_commands_add(MN_CMD_EXIT_ZAIJIAN, "zai jian");
                     esp_mn_commands_add(MN_CMD_EXIT_BAIBAI, "bai bai");
                     esp_mn_commands_add(MN_CMD_EXIT_TUIXIA, "tui xia");
@@ -1902,7 +2180,7 @@ esp_err_t voice_engine_preload(void)
                         ESP_LOGW(TAG, "MultiNet7 有 %d 条命令词解析失败", mn_err->num);
                     }
                     s_multinet->set_det_threshold(s_mn_data, 0.25f);
-                    ESP_LOGI(TAG, "MultiNet7 (%s) 离线命令词已注册（阈值 0.25）：lao da / ni hao lao da / zai jian / bai bai / tui xia",
+                    ESP_LOGI(TAG, "MultiNet7 (%s) 离线命令词已注册（阈值 0.25）：da fei yu / ni hao da fei yu / zai jian / bai bai / tui xia",
                              mn_name);
                 }
             }
@@ -1947,7 +2225,7 @@ esp_err_t voice_engine_start(void)
 
     s_started = (ok == pdPASS);
     if (s_started && s_cfg.enabled) {
-        set_voice_ui("idle", s_sr_ready ? "说“牢大”语音唤醒" : "等待烧录 ESP-SR 模型", true);
+        set_voice_ui("idle", s_sr_ready ? "说“大肥鱼”语音唤醒" : "等待烧录 ESP-SR 模型", true);
     }
     ESP_LOGI(TAG, "板端独立语音引擎启动%s（sr_ready=%d, enabled=%d）",
              s_started ? "成功" : "失败", (int)s_sr_ready, (int)s_cfg.enabled);
@@ -1967,7 +2245,7 @@ void voice_engine_reload_config(void)
         s_awake_until_ms = 0;
         set_voice_ui("idle", "板端语音已关闭", false);
     } else if (s_started) {
-        set_voice_ui("idle", s_sr_ready ? "说“牢大”语音唤醒" : "请先烧录 ESP-SR 模型", true);
+        set_voice_ui("idle", s_sr_ready ? "说“大肥鱼”语音唤醒" : "请先烧录 ESP-SR 模型", true);
     }
     ESP_LOGI(TAG, "板端语音配置已热重载: enabled=%d mode=%s model=%s vol=%u",
              (int)next.enabled, next.wake_mode, next.chat_model, (unsigned)next.volume);
@@ -1991,6 +2269,27 @@ bool voice_engine_test_wake(void)
     return xQueueSend(s_job_queue, &j, 0) == pdTRUE;
 }
 
+bool voice_engine_speak_async(const char *text)
+{
+    if (!s_started || s_job_queue == NULL || text == NULL || text[0] == '\0' ||
+        host_audio_is_streaming() || s_busy_net || s_playing || now_ms() <= s_awake_until_ms) {
+        return false;
+    }
+    const size_t n = strlen(text);
+    const size_t cap = (n < 440) ? (n + 1) : 441;
+    char *copy = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (copy == NULL) {
+        return false;
+    }
+    (void)strlcpy(copy, text, cap);
+    voice_job_t j = { .kind = VOICE_JOB_SPEAK_TEXT, .text = copy };
+    if (xQueueSend(s_job_queue, &j, 0) != pdTRUE) {
+        heap_caps_free(copy);
+        return false;
+    }
+    return true;
+}
+
 void voice_engine_get_status(voice_runtime_status_t *out)
 {
     if (out == NULL) {
@@ -1999,6 +2298,7 @@ void voice_engine_get_status(voice_runtime_status_t *out)
     memset(out, 0, sizeof(*out));
     if (lock_state(200)) {
         *out = s_status;
+        out->enabled = s_cfg.enabled;
         out->sr_ready = s_sr_ready;
         out->awake = (now_ms() <= s_awake_until_ms);
         unlock_state();

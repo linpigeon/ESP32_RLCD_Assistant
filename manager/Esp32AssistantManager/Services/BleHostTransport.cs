@@ -14,7 +14,7 @@ public sealed class BleHostTransport : IDisposable
     private static readonly Guid ServiceUuid = new("6e400001-b5a3-f393-e0a9-e50e24dcca9e");
     private static readonly Guid RxUuid = new("6e400002-b5a3-f393-e0a9-e50e24dcca9e");
     private static readonly Guid TxUuid = new("6e400003-b5a3-f393-e0a9-e50e24dcca9e");
-    private static readonly TimeSpan AckTimeout = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan AckTimeout = TimeSpan.FromMilliseconds(1500);
 
     private BluetoothLEDevice? _device;
     private GattDeviceService? _service;
@@ -108,7 +108,12 @@ public sealed class BleHostTransport : IDisposable
     private async Task EnsureConnectedAsync(string endpoint, CancellationToken cancellationToken)
     {
         var address = ParseAddress(endpoint);
-        if (_device is not null && _connectedAddress == address && _rx is not null && _tx is not null && _session is not null)
+        if (_device is not null &&
+            _connectedAddress == address &&
+            _device.ConnectionStatus == BluetoothConnectionStatus.Connected &&
+            _rx is not null &&
+            _tx is not null &&
+            _session is not null)
         {
             return;
         }
@@ -121,16 +126,30 @@ public sealed class BleHostTransport : IDisposable
             {
                 throw new HostClientException("找不到 BLE 设备，请扫描设备或检查蓝牙地址。");
             }
+            _device.ConnectionStatusChanged += OnConnectionStatusChanged;
 
             _session = await GattSession.FromDeviceIdAsync(_device.BluetoothDeviceId).AsTask(cancellationToken).ConfigureAwait(false);
             if (_session is null)
             {
                 throw new HostClientException("无法建立 BLE GATT 会话。");
             }
+            _session.MaintainConnection = true;
 
             var services = await _device.GetGattServicesAsync(BluetoothCacheMode.Uncached).AsTask(cancellationToken).ConfigureAwait(false);
             EnsureSuccess(services.Status, "读取 BLE 服务失败");
-            _service = services.Services.FirstOrDefault(service => service.Uuid == ServiceUuid)
+            GattDeviceService? matchedService = null;
+            foreach (var service in services.Services)
+            {
+                if (matchedService is null && service.Uuid == ServiceUuid)
+                {
+                    matchedService = service;
+                }
+                else
+                {
+                    service.Dispose();
+                }
+            }
+            _service = matchedService
                 ?? throw new HostClientException("设备未提供 Nordic UART 风格服务，请确认固件版本。");
 
             var characteristics = await _service.GetCharacteristicsAsync(BluetoothCacheMode.Uncached).AsTask(cancellationToken).ConfigureAwait(false);
@@ -156,10 +175,12 @@ public sealed class BleHostTransport : IDisposable
     private async Task<byte> WaitForAckAsync(CancellationToken cancellationToken)
     {
         var acknowledgment = _pendingAck!.Task;
-        var timeout = Task.Delay(AckTimeout, cancellationToken);
+        using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var timeout = Task.Delay(AckTimeout, delayCts.Token);
         var completed = await Task.WhenAny(acknowledgment, timeout).ConfigureAwait(false);
         if (completed == acknowledgment)
         {
+            await delayCts.CancelAsync().ConfigureAwait(false);
             return await acknowledgment.ConfigureAwait(false);
         }
 
@@ -222,8 +243,20 @@ public sealed class BleHostTransport : IDisposable
         return string.Join(':', Enumerable.Range(0, 6).Select(index => hex.Substring(index * 2, 2)));
     }
 
+    private void OnConnectionStatusChanged(BluetoothLEDevice sender, object args)
+    {
+        if (sender.ConnectionStatus == BluetoothConnectionStatus.Disconnected)
+        {
+            _pendingAck?.TrySetCanceled();
+        }
+    }
+
     private void Disconnect()
     {
+        if (_device is not null)
+        {
+            _device.ConnectionStatusChanged -= OnConnectionStatusChanged;
+        }
         if (_tx is not null)
         {
             _tx.ValueChanged -= OnTxValueChanged;

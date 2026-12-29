@@ -36,9 +36,11 @@ set(APP_CORE_SRCS
     "pm_ctl.c"
     "power_model.c"
     "power_source.c"
+    "proactive_alert.c"
     "quota_client.c"
     "quota_config.c"
     "sd_log.c"
+    "utodo_client.c"
     "voice_config.c"
     "voice_engine.c"
     "weather_client.c"
@@ -66,7 +68,7 @@ endif()
 idf_component_register(
     SRCS ${APP_CORE_SRCS}
     INCLUDE_DIRS "include"
-    EMBED_FILES "assets/wake_man.wav" "assets/mamba_out.wav"
+    EMBED_FILES "assets/wake_wozai.wav" "assets/mamba_out.wav"
     REQUIRES
         bsp
         esp-opus

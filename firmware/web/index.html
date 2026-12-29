@@ -281,6 +281,111 @@
     </div>
   </section>
 
+  <section>
+    <h2>UniversityToDo 云待办 <span class="sub" id="utodo-status">未配置</span></h2>
+    <div class="card">
+      <div class="row" style="margin-top:0">
+        <span class="sub">右栏视图：</span>
+        <button id="btn-mode-agenda" type="button" style="padding:3px 10px">今日日程</button>
+        <button id="btn-mode-todo" type="button" style="padding:3px 10px">云端待办</button>
+        <button id="btn-mode-month" type="button" style="padding:3px 10px">整月日历</button>
+        <button id="btn-utodo-sync" type="button" style="padding:3px 10px">立即同步</button>
+        <button id="btn-utodo-test-push" type="button" style="padding:3px 10px">测试推送</button>
+      </div>
+      <div class="cfg" style="margin-top:10px">
+        <fieldset><legend>一次性配对（推荐）</legend>
+          <label class="f">Cloud Server 地址（http:// 或 https://）</label>
+          <input type="text" id="c-ut-url" placeholder="https://todo.example.com">
+          <label class="f">一次性配对码（从 UniversityToDo 客户端生成）</label>
+          <input type="text" id="c-ut-code" placeholder="例如 AB12CD34" autocomplete="off">
+          <div class="row">
+            <button id="btn-utodo-pair" type="button">配对并绑定</button>
+            <span class="sub" id="ut-devid"></span>
+          </div>
+        </fieldset>
+        <fieldset><legend>同步参数与云推送</legend>
+          <label class="sub" style="display:block;margin-top:6px"><input type="checkbox" id="c-ut-en"> 启用后台同步与 SSE 实时推送</label>
+          <label class="sub" style="display:block;margin-top:4px"><input type="checkbox" id="c-ut-sched" checked> 自动同步云端课表到本机日程</label>
+          <label class="sub" style="display:block;margin-top:4px"><input type="checkbox" id="c-ut-tts" checked> 收到云推送自动语音播报（TTS）</label>
+          <label class="f">免打扰时段（小时，相同则关闭）</label>
+          <div class="row" style="margin-top:2px">
+            <input type="number" id="c-ut-dnd-s" min="0" max="23" value="23" style="width:70px">
+            <span class="sub">点 至</span>
+            <input type="number" id="c-ut-dnd-e" min="0" max="23" value="8" style="width:70px">
+            <span class="sub">点静音弹窗</span>
+          </div>
+          <label class="f">兜底同步周期（分钟，1~120）</label>
+          <input type="number" id="c-ut-iv" min="1" max="120" value="5">
+          <label class="f">设备令牌（留空保持不变）</label>
+          <input type="password" id="c-ut-tok" autocomplete="new-password">
+          <label class="sub"><input type="checkbox" id="c-ut-tok-clear"> 清除已保存的令牌</label>
+          <div class="row">
+            <button id="btn-utodo-save" type="button">保存配置</button>
+          </div>
+        </fieldset>
+      </div>
+      <div class="msg" id="utodomsg" style="margin-top:8px">支持配对码自动换取独立设备令牌；配对后可长按板端 BOOT 键或语音切换「云端待办」视图。</div>
+    </div>
+  </section>
+
+  <section>
+    <h2>主动语音简报与异常告警</h2>
+    <div id="proactive-box">
+      <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap">
+        <span class="sub" id="pro-stat">等待读取主动简报状态…</span>
+        <button id="btn-pro-morning" type="button" style="padding:3px 10px">立即播报早安简报</button>
+        <button id="btn-pro-evening" type="button" style="padding:3px 10px">立即播报晚间预告</button>
+        <button id="btn-pro-test" type="button" style="padding:3px 10px">测试异常告警</button>
+      </div>
+      <div class="cfg" style="margin-top:10px">
+        <fieldset><legend>定时语音简报</legend>
+          <label class="sub" style="display:block;margin-top:4px"><input type="checkbox" id="c-pro-m-en" checked> 启用每日早安简报（天气/首课/待办/低电费）</label>
+          <div class="row" style="margin-top:4px">
+            <input type="number" id="c-pro-m-hr" min="0" max="23" value="8" style="width:68px">
+            <span class="sub">时</span>
+            <input type="number" id="c-pro-m-mn" min="0" max="59" value="0" style="width:68px">
+            <span class="sub">分</span>
+          </div>
+          <label class="sub" style="display:block;margin-top:8px"><input type="checkbox" id="c-pro-e-en" checked> 启用每日晚间明日预告（明日天气/首课/未完待办）</label>
+          <div class="row" style="margin-top:4px">
+            <input type="number" id="c-pro-e-hr" min="0" max="23" value="22" style="width:68px">
+            <span class="sub">时</span>
+            <input type="number" id="c-pro-e-mn" min="0" max="59" value="0" style="width:68px">
+            <span class="sub">分</span>
+          </div>
+          <label class="sub" style="display:block;margin-top:8px"><input type="checkbox" id="c-pro-tts" checked> 同步语音播报（关闭时仅弹屏显通知）</label>
+          <label class="f">免打扰时段（小时，相同则关闭；橙/红气象预警可穿透）</label>
+          <div class="row" style="margin-top:2px">
+            <input type="number" id="c-pro-dnd-s" min="0" max="23" value="23" style="width:68px">
+            <span class="sub">点 至</span>
+            <input type="number" id="c-pro-dnd-e" min="0" max="23" value="8" style="width:68px">
+            <span class="sub">点静音</span>
+          </div>
+        </fieldset>
+        <fieldset><legend>主动异常告警</legend>
+          <label class="sub" style="display:block;margin-top:6px"><input type="checkbox" id="c-pro-wx" checked> 气象灾害预警新增自动播报</label>
+          <label class="sub" style="display:block;margin-top:6px"><input type="checkbox" id="c-pro-el" checked> 宿舍电费低余额自动告警（6 小时防重冷却）</label>
+          <div class="row" style="margin-top:4px">
+            <span class="sub">电费报警阈值</span>
+            <input type="number" id="c-pro-el-kwh" min="0" max="200" value="15" style="width:72px">
+            <span class="sub">度（≤此值告警与状态栏反色提示）</span>
+          </div>
+          <label class="sub" style="display:block;margin-top:6px"><input type="checkbox" id="c-pro-bt" checked> 设备未充电低电量自动告警</label>
+          <div class="row" style="margin-top:4px">
+            <span class="sub">低电量阈值</span>
+            <input type="number" id="c-pro-bt-pct" min="5" max="50" value="15" style="width:72px">
+            <span class="sub">%</span>
+          </div>
+          <label class="sub" style="display:block;margin-top:6px"><input type="checkbox" id="c-pro-in"> 室内温湿度异常告警（持续 3 分钟触发）</label>
+          <div class="row" style="margin-top:10px">
+            <button id="btn-pro-save" type="button">保存简报与告警配置</button>
+          </div>
+        </fieldset>
+      </div>
+      <div class="msg" id="promsg" style="margin-top:8px">早安/晚间简报在设定时间后 15 分钟内自动触发一次；异常告警均带迟滞与冷却防刷屏。</div>
+    </div>
+  </section>
+
     </div><!-- /col 左 -->
 
     <div class="col">
@@ -678,7 +783,35 @@ async function refreshState() {
       renderSvc('svc-mqtt',    'MQTT（电费）', s.svc.mqtt);
       renderSvc('svc-ntp',     'NTP（校时）', s.svc.ntp);
     }
+
+    if (s.utodo) {
+      const u = s.utodo;
+      const modeNames = ['今日日程', '云端待办', '整月日历'];
+      const mname = modeNames[u.mode] || '今日日程';
+      let st = '视图：' + mname + ' · ' + (u.sse_online ? 'SSE 在线 · ' : '');
+      if (!u.configured) st += '未配对';
+      else if (!u.valid) st += (u.last_err ? ('失败：' + u.last_err) : '同步中');
+      else st += '待办 ' + u.total_pending + ' · 逾期 ' + u.overdue + ' · 今日 ' + u.due_today + ' · 云课表 ' + (u.schedule_count || 0) + ' 条（rev ' + u.server_rev + '）';
+      $('#utodo-status').textContent = st;
+    }
   } catch (e) { /* 设备重启时正常会失败，忽略 */ }
+}
+
+async function loadUtodoConfig() {
+  const r = await apiFetch('/api/utodo/config', {cache:'no-store'});
+  if (!r.ok) return;
+  const u = await r.json();
+  $('#c-ut-url').value = u.server_url || '';
+  $('#c-ut-en').checked = !!u.enabled;
+  $('#c-ut-iv').value = u.interval_min || 5;
+  $('#c-ut-tts').checked = (u.push_tts !== false);
+  $('#c-ut-sched').checked = (u.schedule_sync !== false);
+  $('#c-ut-dnd-s').value = (u.dnd_start !== undefined) ? u.dnd_start : 23;
+  $('#c-ut-dnd-e').value = (u.dnd_end !== undefined) ? u.dnd_end : 8;
+  $('#c-ut-tok').value = '';
+  $('#c-ut-tok').placeholder = u.token_set ? '已设置（留空保持不变）' : '未设置（可用配对码自动获取）';
+  $('#c-ut-tok-clear').checked = false;
+  $('#ut-devid').textContent = u.device_id ? ('设备ID：' + u.device_id) : '';
 }
 
 /* ---------------- 服务地址 ---------------- */
@@ -734,6 +867,8 @@ async function loadConfig() {
     $('#c-ntp2').value = txt(n.s2, '');
     $('#c-ntp3').value = txt(n.s3, '');
     await loadQuotaConfig();
+    await loadUtodoConfig();
+    await loadProactiveConfig();
     $('#cfgmsg').textContent = '已读取当前配置（秘密只显示是否已设置）';
   } catch (e) { $('#cfgmsg').textContent = '读取失败：' + e; }
 }
@@ -1128,6 +1263,187 @@ async function triggerTestAlert(clearOnly) {
 }
 $('#btn-wx-alert').onclick = () => triggerTestAlert(false);
 $('#btn-wx-alert-clr').onclick = () => triggerTestAlert(true);
+
+/* ---------------- UniversityToDo 云待办 ---------------- */
+async function setSchedMode(mode) {
+  if (!requireAuth()) return;
+  try {
+    const r = await apiFetch('/api/utodo/mode', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({mode})
+    });
+    const j = await r.json();
+    $('#utodomsg').textContent = j.ok ? '已切换右栏视图' : ('切换失败：' + (j.error || r.status));
+    refreshState();
+  } catch (e) { $('#utodomsg').textContent = '请求失败：' + e; }
+}
+$('#btn-mode-agenda').onclick = () => setSchedMode('agenda');
+$('#btn-mode-todo').onclick   = () => setSchedMode('todo');
+$('#btn-mode-month').onclick  = () => setSchedMode('month');
+
+$('#btn-utodo-pair').onclick = async () => {
+  if (!requireAuth()) return;
+  const server_url = $('#c-ut-url').value.trim();
+  const pair_code = $('#c-ut-code').value.trim();
+  if (!server_url || !pair_code) {
+    $('#utodomsg').textContent = '请先填写 Cloud Server 地址和一次性配对码';
+    return;
+  }
+  $('#utodomsg').textContent = '正在配对并拉取云端待办…';
+  try {
+    const r = await apiFetch('/api/utodo/pair', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({server_url, pair_code})
+    });
+    const j = await r.json();
+    if (r.ok && j.ok) {
+      $('#c-ut-code').value = '';
+      $('#utodomsg').textContent = '配对成功！设备 ID：' + (j.device_id || '') + '，后台已触发同步。';
+      await loadUtodoConfig();
+      refreshState();
+    } else {
+      $('#utodomsg').textContent = '配对失败：' + (j.error || ('HTTP ' + r.status));
+    }
+  } catch (e) { $('#utodomsg').textContent = '配对失败：' + e; }
+};
+
+$('#btn-utodo-save').onclick = async () => {
+  if (!requireAuth()) return;
+  const body = {
+    enabled: $('#c-ut-en').checked,
+    server_url: $('#c-ut-url').value.trim(),
+    interval_min: parseInt($('#c-ut-iv').value, 10) || 5,
+    push_tts: $('#c-ut-tts').checked,
+    schedule_sync: $('#c-ut-sched').checked,
+    dnd_start: parseInt($('#c-ut-dnd-s').value, 10) || 0,
+    dnd_end: parseInt($('#c-ut-dnd-e').value, 10) || 0
+  };
+  const tok = $('#c-ut-tok').value.trim();
+  if ($('#c-ut-tok-clear').checked) body.token = null;
+  else if (tok) body.token = tok;
+  $('#utodomsg').textContent = '正在保存云待办配置…';
+  try {
+    const r = await apiFetch('/api/utodo/config', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body)
+    });
+    const j = await r.json();
+    if (r.ok && j.ok) {
+      $('#utodomsg').textContent = '云待办配置已保存';
+      await loadUtodoConfig();
+      refreshState();
+    } else {
+      $('#utodomsg').textContent = '保存失败：' + (j.error || ('HTTP ' + r.status));
+    }
+  } catch (e) { $('#utodomsg').textContent = '保存失败：' + e; }
+};
+
+$('#btn-utodo-sync').onclick = async () => {
+  if (!requireAuth()) return;
+  $('#utodomsg').textContent = '正在同步云端待办…';
+  try {
+    const r = await apiFetch('/api/utodo/sync', {method: 'POST'});
+    const j = await r.json();
+    if (r.ok && j.ok) {
+      $('#utodomsg').textContent = '同步成功：待办 ' + j.total_pending + ' 项（逾期 ' + j.overdue + '，今日 ' + j.due_today + '），云课表 ' + (j.schedule_count || 0) + ' 条（rev ' + j.server_rev + '）';
+      refreshState();
+    } else {
+      $('#utodomsg').textContent = '同步失败：' + (j.error || ('HTTP ' + r.status));
+    }
+  } catch (e) { $('#utodomsg').textContent = '同步失败：' + e; }
+};
+
+$('#btn-utodo-test-push').onclick = async () => {
+  if (!requireAuth()) return;
+  $('#utodomsg').textContent = '正在触发板端推送弹窗与语音播报…';
+  try {
+    const r = await apiFetch('/api/utodo/test_push', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({title: '云推送测试', body: '这是一条来自控制台的实时云推送测试提醒'})
+    });
+    const j = await r.json();
+    $('#utodomsg').textContent = (r.ok && j.ok) ? '已触发板端云推送弹窗（非免打扰时段将同步语音播报）' : ('触发失败：' + (j.error || r.status));
+  } catch (e) { $('#utodomsg').textContent = '请求失败：' + e; }
+};
+
+async function loadProactiveConfig() {
+  try {
+    const r = await apiFetch('/api/proactive/config', {cache:'no-store'});
+    if (!r.ok) return;
+    const p = await r.json();
+    $('#c-pro-m-en').checked = !!p.morning_enabled;
+    $('#c-pro-m-hr').value = p.morning_hour ?? 8;
+    $('#c-pro-m-mn').value = p.morning_min ?? 0;
+    $('#c-pro-e-en').checked = !!p.evening_enabled;
+    $('#c-pro-e-hr').value = p.evening_hour ?? 22;
+    $('#c-pro-e-mn').value = p.evening_min ?? 0;
+    $('#c-pro-wx').checked = (p.alert_weather !== false);
+    $('#c-pro-el').checked = (p.alert_elec !== false);
+    $('#c-pro-el-kwh').value = p.elec_low_kwh ?? 15;
+    $('#c-pro-bt').checked = (p.alert_battery !== false);
+    $('#c-pro-bt-pct').value = p.battery_low_pct ?? 15;
+    $('#c-pro-in').checked = !!p.alert_indoor;
+    $('#c-pro-tts').checked = (p.tts_enabled !== false);
+    $('#c-pro-dnd-s').value = p.dnd_start ?? 23;
+    $('#c-pro-dnd-e').value = p.dnd_end ?? 8;
+    const rt = p.runtime || {};
+    $('#pro-stat').textContent =
+      '早安 ' + (rt.morning_done ? '今日已播' : '待播') +
+      ' · 晚间 ' + (rt.evening_done ? '今日已播' : '待播') +
+      ' · 今日告警 ' + (rt.alerts_today || 0) + ' 次';
+  } catch (_) {}
+}
+
+$('#btn-pro-save').onclick = async () => {
+  if (!requireAuth()) return;
+  $('#promsg').textContent = '正在保存…';
+  try {
+    const elKwh = parseInt($('#c-pro-el-kwh').value, 10);
+    const body = {
+      morning_enabled: $('#c-pro-m-en').checked,
+      morning_hour: parseInt($('#c-pro-m-hr').value, 10) || 0,
+      morning_min: parseInt($('#c-pro-m-mn').value, 10) || 0,
+      evening_enabled: $('#c-pro-e-en').checked,
+      evening_hour: parseInt($('#c-pro-e-hr').value, 10) || 0,
+      evening_min: parseInt($('#c-pro-e-mn').value, 10) || 0,
+      alert_weather: $('#c-pro-wx').checked,
+      alert_elec: $('#c-pro-el').checked,
+      elec_low_kwh: Number.isNaN(elKwh) ? 15 : Math.max(0, Math.min(200, elKwh)),
+      alert_battery: $('#c-pro-bt').checked,
+      battery_low_pct: parseInt($('#c-pro-bt-pct').value, 10) || 15,
+      alert_indoor: $('#c-pro-in').checked,
+      tts_enabled: $('#c-pro-tts').checked,
+      dnd_start: parseInt($('#c-pro-dnd-s').value, 10) || 0,
+      dnd_end: parseInt($('#c-pro-dnd-e').value, 10) || 0,
+    };
+    const r = await apiFetch('/api/proactive/config', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+    });
+    const j = await r.json();
+    $('#promsg').textContent = (r.ok && j.ok) ? '主动简报与告警配置已保存并立即生效' : ('保存失败：' + (j.error || r.status));
+    if (r.ok && j.ok) await loadProactiveConfig();
+  } catch (e) { $('#promsg').textContent = '保存失败：' + e; }
+};
+
+async function triggerProactive(kind, label) {
+  if (!requireAuth()) return;
+  $('#promsg').textContent = '正在触发' + label + '…';
+  try {
+    const r = await apiFetch('/api/proactive/brief', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({kind})
+    });
+    const j = await r.json();
+    if (r.ok && j.ok) {
+      $('#promsg').textContent = label + '已触发：' + (j.text || '');
+      await loadProactiveConfig();
+    } else {
+      $('#promsg').textContent = label + '失败：' + (j.error || r.status);
+    }
+  } catch (e) { $('#promsg').textContent = '请求失败：' + e; }
+}
+$('#btn-pro-morning').onclick = () => triggerProactive('morning', '早安简报');
+$('#btn-pro-evening').onclick = () => triggerProactive('evening', '晚间预告');
+$('#btn-pro-test').onclick = () => triggerProactive('test_alert', '测试异常告警');
 
 if (AUTH_TOKEN) {
   authMsg('已从本标签页会话恢复登录');

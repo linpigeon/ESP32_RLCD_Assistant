@@ -98,9 +98,16 @@ public sealed class ProviderQuotaService : IDisposable
             var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                var detail = body.ReplaceLineEndings(" ").Trim();
-                throw new QuotaServiceException($"余额 API 返回 HTTP {(int)response.StatusCode}：{detail[..Math.Min(detail.Length, 180)]}");
+                try
+                {
+                    var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                    var detail = body.ReplaceLineEndings(" ").Trim();
+                    throw new QuotaServiceException($"余额 API 返回 HTTP {(int)response.StatusCode}：{detail[..Math.Min(detail.Length, 180)]}");
+                }
+                finally
+                {
+                    response.Dispose();
+                }
             }
 
             return response;
